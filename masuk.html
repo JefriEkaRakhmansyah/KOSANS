@@ -1,0 +1,82 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="description" content="KOSAN'S - hunian nyaman di Surabaya"><title>Masuk | KOSAN'S</title><link rel="stylesheet" href="style.css"></head><body>
+<header class="site-header">
+ <a class="brand" href="index.html"><span class="brand-mark logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29"/><circle cx="32" cy="32" r="25.5"/><path d="M13 31.5 32 15l19 16.5M20 29v20h24V29M27 49V36h10v13"/></svg></span><span><strong>KOSAN'S</strong><small>HUNIAN NYAMAN, HIDUP LEBIH MUDAH</small></span></a>
+ <button class="menu-toggle" id="menuToggle" aria-label="Buka navigasi">☰</button>
+ <nav class="main-nav" id="mainNav">
+  <a class="" href="index.html">Beranda</a><a class="" href="katalog.html">Katalog Kamar</a><a class="" href="fasilitas.html">Fasilitas</a><a class="" href="tentang.html">Tentang Kami</a><a class="" href="kontak.html">Kontak</a>
+ </nav>
+ <div class="header-actions" style="display:flex; gap:10px; align-items:center;"><a class="btn btn-outline" href="masuk.html">Masuk</a><a class="btn btn-primary" href="daftar.html">Daftar</a></div>
+</header>
+<div class="auth-wrap"><form class="auth-card form-grid" id="loginForm">
+<p class="eyebrow">WELCOME BACK</p>
+<h1>Masuk ke akunmu</h1>
+<p>Kelola informasi dan reservasi hunianmu melalui akun KOSAN'S.</p>
+<div class="field"><label for="loginRole">Masuk sebagai</label><select id="loginRole"><option value="penghuni">Penghuni</option><option value="admin">Admin</option></select></div>
+<div class="field"><label id="identityLabel" for="identityInput">Email / Username Penghuni</label><input id="identityInput" name="identity" type="text" required autocomplete="username" placeholder="Masukkan email, username, atau nomor WhatsApp"></div>
+<div class="field"><label for="loginPassword">Password</label><input id="loginPassword" name="password" type="password" required autocomplete="current-password" placeholder="Masukkan password"></div>
+<button class="btn btn-primary" type="submit">Masuk</button>
+<div class="auth-foot" id="loginHelp">Penghuni dapat masuk menggunakan email, username, nomor WhatsApp, atau nomor kamar yang terdaftar.</div>
+</form></div>
+<footer><div class="container"><div class="footer-inner"><div><div class="footer-brand">KOSAN'S</div><p>Hunian nyaman dengan fasilitas yang mendukung<br>aktivitas dan keseharianmu.</p></div><div><b>Jelajahi</b><p><a href="katalog.html">Katalog Kamar</a><br><a href="fasilitas.html">Fasilitas</a><br><a href="tentang.html">Tentang Kami</a></p></div><div><b>Hubungi Kami</b><p>Surabaya, Jawa Timur<br>WhatsApp: <a data-wa-admin href="#">Chat Admin</a><br>Email: hello@kosans.id</p></div></div><div class="footer-bottom"><span>© 2026 KOSAN'S. All rights reserved.</span><span>Designed for comfortable living.</span></div></div></footer><div class="toast" id="toast" role="status"></div><script src="contact-config.js"></script><script src="script.js"></script><script>
+const loginRole = document.getElementById("loginRole");
+const identityInput = document.getElementById("identityInput");
+const identityLabel = document.getElementById("identityLabel");
+const loginHelp = document.getElementById("loginHelp");
+
+function updateLoginFields() {
+  const isAdmin = loginRole.value === "admin";
+  identityInput.value = "";
+  identityInput.type = "text";
+  identityLabel.textContent = isAdmin ? "Username Admin" : "Email / Username Penghuni";
+  identityInput.placeholder = isAdmin
+    ? "Masukkan username admin (contoh: admin)"
+    : "Masukkan email, username, atau nomor WhatsApp";
+  loginHelp.textContent = isAdmin
+    ? "Admin masuk menggunakan username admin yang terdaftar dan password admin."
+    : "Penghuni dapat masuk menggunakan email, username, nomor WhatsApp, atau nomor kamar yang terdaftar.";
+}
+
+if (new URLSearchParams(location.search).get("role") === "admin") loginRole.value = "admin";
+loginRole.addEventListener("change", updateLoginFields);
+updateLoginFields();
+
+document.getElementById("loginForm").addEventListener("submit", async function(e) {
+  e.preventDefault();
+  const identity = identityInput.value.trim();
+  const password = document.getElementById("loginPassword").value;
+  const role = loginRole.value;
+
+  try {
+    const res = await fetch("api/login.php", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role, identity, password })
+    });
+    const data = await res.json();
+
+    if (!res.ok || !data.success) {
+      alert(data.message || "Gagal masuk. Periksa kembali kredensial Anda.");
+      return;
+    }
+
+    if (data.role === "admin") {
+      sessionStorage.setItem("kos_admin_session", JSON.stringify(data.user));
+    } else {
+      sessionStorage.setItem("kos_profile", JSON.stringify({
+        id_customer: data.user.id_customer,
+        name: data.user.nama,
+        username: data.user.username || data.user.email || data.user.no_telepon,
+        room: data.user.no_kamar || "",
+        phone: data.user.no_telepon || "",
+        email: data.user.email || ""
+      }));
+      sessionStorage.setItem("kos_tenant_session", JSON.stringify({ username: data.user.username }));
+    }
+
+    location.href = data.redirect;
+  } catch (err) {
+    alert("Terjadi kesalahan koneksi ke server.");
+    console.error(err);
+  }
+});
+</script></body></html>

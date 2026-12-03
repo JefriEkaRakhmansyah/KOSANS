@@ -1,0 +1,9 @@
+# Konfigurasi database lokal
+api/config.php
+
+# File sistem
+.DS_Store
+Thumbs.db
+
+# File sementara
+*.log

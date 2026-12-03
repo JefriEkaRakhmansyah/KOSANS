@@ -1,0 +1,84 @@
+KOSAN'S WEBSITE PROTOTYPE - REVISI 10
+
+Cara menjalankan:
+1. Ekstrak ZIP ke satu folder.
+2. Buka index.html melalui Live Server.
+3. Masuk sebagai Admin atau Penghuni menggunakan alur prototype yang tersedia.
+
+Perubahan Revisi 8:
+- Foto gedung tiga lantai dikurangi: hanya satu foto utama pada area Beranda masing-masing dashboard (portal penghuni dan dashboard admin).
+- Foto gedung tidak lagi diulang pada setiap bagian menu atau pada bagian Kamar Saya.
+- Area menu selain Beranda menggunakan heading visual bernuansa hijau-ivory, aksen garis, dan ornamen lingkaran agar halaman tetap hidup tanpa mengulang foto.
+- Navigasi sidebar kiri tetap mengarah ke bagian yang dipilih pada satu halaman yang sama.
+- Menu yang sedang dipilih diberi highlight hijau lebih terang, garis aksen, bayangan lembut, dan penanda aria-current. Highlight mengikuti posisi scroll dan juga berubah langsung saat menu diklik.
+- Layout responsif untuk desktop dan ponsel tetap dipertahankan.
+
+Perubahan Revisi 9:
+- Username penghuni otomatis menggunakan nomor kamar, misalnya A-101.
+- Admin dapat membuat penghuni sekaligus akun dan menetapkan password awal.
+- Admin dapat membuat atau reset password melalui menu Akun & Password; penghuni diminta menghubungi admin jika ingin mengganti password.
+- Profil penghuni menampilkan username dan nomor kamar sebagai informasi yang tidak dapat diedit sendiri.
+- Katalog kamar menampilkan rincian tiap grade: fasilitas, luas kamar, ukuran kasur, lemari, meja, pendingin, harga, dan jumlah kamar kosong.
+- Jumlah kamar kosong membaca data inventaris LocalStorage yang digunakan dashboard admin.
+- Tombol detail membuka galeri kamar khusus grade terpilih, dengan foto besar, thumbnail, navigasi foto, dan rincian spesifikasi.
+- Tambahan file catalog.js untuk interaksi katalog dan galeri.
+
+Catatan penting:
+- Data ukuran, fasilitas, foto, dan harga kamar pada katalog merupakan data contoh prototype yang dapat disesuaikan dengan kondisi kamar sebenarnya.
+- Jumlah kamar kosong mengikuti data inventaris yang tersimpan pada browser yang sama. Untuk sinkronisasi antar perangkat dan penggunaan nyata, perlu backend/database bersama.
+- Password pada prototype disimpan di LocalStorage dan belum aman untuk produksi. Implementasi nyata harus memakai backend, hashing password, autentikasi, dan HTTPS.
+
+Catatan:
+Ini tetap prototype frontend dengan LocalStorage. Untuk penggunaan operasional perlu backend, database, autentikasi aman, dan HTTPS.
+
+
+Perubahan Revisi 10:
+- Halaman Kontak menyediakan tombol chat langsung ke WhatsApp admin, selain kanal kontak lain.
+- Formulir kontak mengubah data pengunjung menjadi pesan WhatsApp yang siap dikirim ke admin.
+- Tautan WhatsApp pada footer halaman publik juga diarahkan ke WhatsApp admin.
+- Nomor WhatsApp admin diatur terpusat melalui file contact-config.js.
+
+PENTING SEBELUM DIGUNAKAN:
+- Buka contact-config.js dan isi adminWhatsApp dengan nomor WhatsApp resmi admin dalam format internasional tanpa tanda +, spasi, atau strip.
+- Contoh format: 62812XXXXXXXX (ganti dengan nomor asli admin).
+- Nomor belum diisi karena belum diberikan, sehingga tombol akan menampilkan pemberitahuan sampai nomor resmi dimasukkan.
+
+
+REVISI 11:
+- Halaman Kontak menyediakan dua jalur: Chat Admin via WhatsApp dan Akses Dashboard Admin.
+- Tombol Dashboard Admin membuka halaman masuk dengan pilihan role Admin otomatis terpilih.
+- Login tetap diperlukan sebelum dashboard admin dibuka.
+- Nomor WhatsApp admin tetap dikonfigurasi melalui contact-config.js.
+
+
+REVISI 12 - PENGIRIMAN PESAN KONTAK KE DUA TUJUAN:
+- Satu kali klik "Kirim Pesan via WhatsApp" menyimpan salinan pesan ke menu "Pesan Kontak" pada Dashboard Admin dan membuka WhatsApp admin dengan isi pesan yang sama.
+- Admin dapat melihat pesan, menandai pesan sebagai dibaca, atau menghapusnya.
+- Nomor WhatsApp admin harus diisi pada contact-config.js menggunakan format internasional tanpa +, spasi, atau strip (contoh 62812XXXXXXXX).
+- Batasan prototype: inbox menggunakan LocalStorage sehingga pesan hanya dapat dilihat pada browser/perangkat yang sama. Untuk menerima pesan dari calon penghuni di perangkat berbeda secara online, perlu backend dan database/API.
+
+
+REVISI 13 - LOGIN BERDASARKAN PERAN:
+- Penghuni login menggunakan username nomor kamar dan password akun yang dibuat admin.
+- Admin login menggunakan alamat email admin dan password admin.
+- Pilihan peran ditampilkan sebelum kolom identitas; kolom identitas berubah menjadi email untuk Admin dan teks username untuk Penghuni.
+- Catatan: validasi login admin pada prototype frontend ini belum memverifikasi kredensial ke server. Untuk autentikasi admin yang aman dan benar-benar membatasi akses dashboard, perlu backend/auth provider.
+
+
+REVISI 14:
+1. Menu Pembayaran Admin ditingkatkan menjadi tampilan invoice/tagihan, ringkasan lunas/belum lunas, tanggal jatuh tempo, dan pengingat admin untuk tagihan yang jatuh tempo dalam 7 hari atau terlambat.
+2. Menu Profil Akun di Portal Penghuni dihapus. Data diri dikelola admin.
+3. Form Tambah Penghuni mencakup nama, nomor HP/WhatsApp, kamar, password awal otomatis sesuai nomor kamar, foto KTP, dan dokumen pernyataan/perjanjian sewa. Username akun otomatis memakai nomor WhatsApp; bila kosong memakai nama.
+4. Data Kamar menggunakan tab Grade A/B/C dan hanya menampilkan satu grade yang dipilih; tampilan awal Grade A.
+5. Pengingat tagihan admin ditampilkan pada halaman Pembayaran dan ringkasan dashboard.
+6. Tombol formulir Kontak Kami diubah menjadi "Kirim Pesan".
+7. Status kamar dihitung ulang dari daftar penghuni setiap halaman admin dimuat, sehingga kamar kembali tersedia setelah penghuni dihapus.
+8. Menu Pengaturan Kos dihapus.
+Catatan keamanan: unggahan dokumen pada prototype disimpan di LocalStorage browser (maksimal 2 MB per file) dan bukan penyimpanan aman untuk dokumen identitas asli. Untuk operasional, pindahkan ke private storage/backend dengan akses terbatas.
+
+
+REVISI 15 - AREA QR CODE PEMBAYARAN PENGHUNI:
+- Tombol Bayar pada menu Tagihan & Riwayat Pembayaran membuka modal pembayaran.
+- Modal menampilkan periode, nominal, jatuh tempo, dan area khusus QRIS.
+- QRIS saat ini berupa placeholder, bukan kode pembayaran yang dapat dipindai. QRIS resmi perlu diberikan/dihubungkan oleh pengelola atau payment gateway.
+- Tombol "Saya Sudah Bayar" hanya mengubah status menjadi "Menunggu verifikasi admin", bukan memproses transaksi sungguhan.
