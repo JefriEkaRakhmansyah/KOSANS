@@ -1,15 +1,48 @@
 <?php
-require_once 'config.php';
+require_once __DIR__ . '/auth.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
+$idCust = $_SESSION['user_id'] ?? '';
+
+kosans_require_role('tenant');
+
+if ($method !== 'GET' && $method !== 'POST') {
+    http_response_code(405);
+    echo json_encode(["success" => false, "message" => "Method tidak diizinkan."]);
+    exit;
+}
+
+$accountQuery = $pdo->prepare("SELECT status_akun FROM customer WHERE id_customer = ? LIMIT 1");
+$accountQuery->execute([$idCust]);
+if ($accountQuery->fetchColumn() !== 'Aktif') {
+    http_response_code(403);
+    echo json_encode(["success" => false, "message" => "Akun tidak aktif atau tidak ditemukan."]);
+    exit;
+}
+
+if ($method === 'POST') {
+    kosans_require_same_origin();
+}
 
 // 1. AMBIL SEMUA DATA PORTAL BERDASARKAN ID_CUSTOMER
 if ($method === 'GET' && $action === 'init') {
-    $idCust = $_GET['id_customer'] ?? '';
-    if (!$idCust) {
-        http_response_code(400);
-        echo json_encode(["error" => "ID Customer tidak ditemukan."]);
+    $profileQuery = $pdo->prepare("
+        SELECT
+            c.id_customer,
+            c.nama AS name,
+            COALESCE(k.no_kamar, '') AS room
+        FROM customer c
+        LEFT JOIN detail_sewa ds ON c.id_customer = ds.id_customer AND ds.status = 'Aktif'
+        LEFT JOIN kamar k ON ds.id_kamar = k.id_kamar
+        WHERE c.id_customer = ?
+        LIMIT 1
+    ");
+    $profileQuery->execute([$idCust]);
+    $profile = $profileQuery->fetch();
+    if (!$profile) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "message" => "Profil penghuni tidak ditemukan."]);
         exit;
     }
 
@@ -52,6 +85,8 @@ if ($method === 'GET' && $action === 'init') {
     ")->fetchAll();
 
     echo json_encode([
+        "success" => true,
+        "profile" => $profile,
         "bills" => $bills,
         "reservations" => $reservations,
         "repairs" => $repairs,
@@ -66,19 +101,38 @@ if ($method === 'POST') {
 
     // Konfirmasi Pembayaran QRIS ("Saya Sudah Bayar")
     if ($action === 'pay_bill') {
-        $stmt = $pdo->prepare("UPDATE pembayaran SET status = 'Menunggu verifikasi admin', tanggal_bayar = NOW() WHERE id_pembayaran = ?");
-        $stmt->execute([$d['id']]);
+        $ownerCheck = $pdo->prepare("
+            SELECT 1
+            FROM pembayaran p
+            JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
+            WHERE p.id_pembayaran = ? AND ds.id_customer = ?
+            LIMIT 1
+        ");
+        $ownerCheck->execute([$d['id'] ?? '', $idCust]);
+        if (!$ownerCheck->fetchColumn()) {
+            http_response_code(404);
+            echo json_encode(["success" => false, "message" => "Tagihan tidak ditemukan."]);
+            exit;
+        }
+
+        $stmt = $pdo->prepare("
+            UPDATE pembayaran p
+            JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
+            SET p.status = 'Menunggu verifikasi admin', p.tanggal_bayar = NOW()
+            WHERE p.id_pembayaran = ? AND ds.id_customer = ?
+        ");
+        $stmt->execute([$d['id'] ?? '', $idCust]);
         echo json_encode(["success" => true]);
         exit;
     }
 
     // Ajukan Reservasi / Perpanjangan Sewa
     if ($action === 'add_reservation') {
-        $idRes = 'RSV-' . time();
+        $idRes = 'RSV-' . bin2hex(random_bytes(16));
         $stmt = $pdo->prepare("INSERT INTO reservasi (id_reservasi, id_customer, jenis_pengajuan, tanggal_mulai, durasi_keterangan, catatan, status) VALUES (?, ?, ?, ?, ?, ?, 'Menunggu')");
         $stmt->execute([
             $idRes,
-            $d['id_customer'],
+            $idCust,
             $d['type'],
             $d['date'],
             $d['duration'],
@@ -90,15 +144,41 @@ if ($method === 'POST') {
 
     // Kirim Laporan Perbaikan / Keluhan
     if ($action === 'add_repair') {
-        $idKel = 'KLH-' . time();
-        $stmt = $pdo->prepare("INSERT INTO keluhan (id_keluhan, id_customer, lokasi, deskripsi, status) VALUES (?, ?, ?, ?, 'Belum ditangani')");
-        $stmt->execute([
-            $idKel,
-            $d['id_customer'],
-            $d['area'],
-            $d['desc']
-        ]);
-        echo json_encode(["success" => true]);
+        $area = $d['area'] ?? null;
+        $description = $d['desc'] ?? null;
+        if (
+            !is_string($area) ||
+            trim($area) === '' ||
+            strlen(trim($area)) > 100 ||
+            !is_string($description) ||
+            trim($description) === ''
+        ) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Lokasi dan deskripsi keluhan wajib diisi dengan format yang valid."]);
+            exit;
+        }
+
+        try {
+            $idKel = 'KLH-' . bin2hex(random_bytes(16));
+            $stmt = $pdo->prepare("INSERT INTO keluhan (id_keluhan, id_customer, lokasi, deskripsi, status) VALUES (?, ?, ?, ?, 'Belum ditangani')");
+            $stmt->execute([
+                $idKel,
+                $idCust,
+                trim($area),
+                trim($description)
+            ]);
+        } catch (Throwable $exception) {
+            error_log(sprintf(
+                'KOSANS portal add_repair failed type=%s message=%s',
+                get_class($exception),
+                $exception->getMessage()
+            ));
+            http_response_code(500);
+            echo json_encode(["success" => false, "message" => "Keluhan gagal disimpan. Silakan coba lagi."]);
+            exit;
+        }
+
+        echo json_encode(["success" => true, "message" => "Laporan perbaikan berhasil dikirim."]);
         exit;
     }
 }

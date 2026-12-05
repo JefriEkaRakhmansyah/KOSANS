@@ -13,6 +13,17 @@ const nav = [
 ];
 
 const money = (n) => "Rp" + Number(n || 0).toLocaleString("id-ID");
+const escapeHtml = (value) =>
+  String(value ?? "").replace(/[&<>"']/g, (char) => {
+    const entities = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[char];
+  });
 const toast = (m) => {
   let t = $("#portalToast");
   t.textContent = m;
@@ -82,27 +93,58 @@ const dueInfo = (b) => {
 };
 
 const btn = (label, act, cls = "") =>
-  `<button class="portal-btn ${cls}" data-act="${act}">${label}</button>`;
+  `<button class="portal-btn ${escapeHtml(cls)}" data-act="${escapeHtml(act)}">${escapeHtml(label)}</button>`;
 const table = (heads, rows) =>
-  `<div class="portal-table-wrap"><table class="portal-table"><thead><tr>${heads.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows || `<tr><td colspan="${heads.length}">Belum ada data.</td></tr>`}</tbody></table></div>`;
+  `<div class="portal-table-wrap"><table class="portal-table"><thead><tr>${heads.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${rows || `<tr><td colspan="${heads.length}">Belum ada data.</td></tr>`}</tbody></table></div>`;
 const block = (id, title, body) =>
-  `<section class="portal-section" id="admin-${id}"><div class="portal-section-heading"><div><small>KOSAN'S · ADMINISTRATOR</small><h2>${title}</h2></div><span class="section-heading-mark" aria-hidden="true">⌂</span></div><div class="portal-section-body">${body}</div></section>`;
+  `<section class="portal-section" id="admin-${escapeHtml(id)}"><div class="portal-section-heading"><div><small>KOSAN'S · ADMINISTRATOR</small><h2>${escapeHtml(title)}</h2></div><span class="section-heading-mark" aria-hidden="true">⌂</span></div><div class="portal-section-body">${body}</div></section>`;
 
 async function loadAdminData() {
   try {
     const res = await fetch("api/admin.php?action=init");
-    const data = await res.json();
-    rooms = data.rooms || [];
-    residents = data.residents || [];
-    bills = data.bills || [];
-    reservations = data.reservations || [];
-    repairs = data.repairs || [];
-    ann = data.announcements || [];
-    contactMessages = data.contact_messages || [];
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+
+    if (res.status === 401) {
+      throw new Error("Sesi admin tidak valid atau telah berakhir. Silakan masuk kembali.");
+    }
+    if (res.status === 403) {
+      throw new Error("Akses ditolak. Endpoint ini hanya untuk admin.");
+    }
+    if (!res.ok) {
+      throw new Error(data?.message || "Data dashboard gagal dimuat.");
+    }
+    if (
+      !data ||
+      data.success !== true ||
+      ![
+        "rooms",
+        "residents",
+        "bills",
+        "reservations",
+        "repairs",
+        "announcements",
+        "contact_messages",
+      ].every((key) => Array.isArray(data[key]))
+    ) {
+      throw new Error("Respons data dashboard tidak lengkap atau tidak valid.");
+    }
+
+    rooms = data.rooms;
+    residents = data.residents;
+    bills = data.bills;
+    reservations = data.reservations;
+    repairs = data.repairs;
+    ann = data.announcements;
+    contactMessages = data.contact_messages;
     renderAdminDashboard();
   } catch (err) {
     console.error("Gagal mengambil data admin:", err);
-    toast("Gagal memuat data dari database.");
+    toast(err instanceof Error ? err.message : "Gagal memuat data dashboard.");
   }
 }
 
@@ -123,7 +165,7 @@ function renderAdminDashboard() {
     block(
       "penghuni",
       "Data Penghuni",
-      `<div class="portal-toolbar"><input id="residentSearch" placeholder="Cari nama, username, kamar...">${btn("+ Tambah Penghuni", "addResident")}</div>${table(["ID", "Nama", "Username", "Kamar", "Kontak", "Dokumen", "Status", "Aksi"], residents.map((r, i) => `<tr><td>${r.id}</td><td>${r.name}</td><td>${r.username || "-"}</td><td>${r.room}</td><td>${r.phone || "-"}</td><td>${r.foto_ktp || r.file_perjanjian ? `<span class="status-pill">Tersimpan</span>` : "Belum ada"}</td><td>${r.status}</td><td>${btn("Lihat Dokumen", "viewDocs:" + i, "secondary")} ${btn("Hapus", "delResident:" + r.id, "danger")}</td></tr>`).join(""))}`,
+      `<div class="portal-toolbar"><input id="residentSearch" placeholder="Cari nama, username, kamar...">${btn("+ Tambah Penghuni", "addResident")}</div>${table(["ID", "Nama", "Username", "Kamar", "Kontak", "Dokumen", "Status", "Aksi"], residents.map((r, i) => `<tr><td>${escapeHtml(r.id)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.username || "-")}</td><td>${escapeHtml(r.room)}</td><td>${escapeHtml(r.phone || "-")}</td><td>${r.foto_ktp || r.file_perjanjian ? `<span class="status-pill">Tersimpan</span>` : "Belum ada"}</td><td>${escapeHtml(r.status)}</td><td>${btn("Edit", "editResident:" + r.id, "secondary")} ${btn("Lihat Dokumen", "viewDocs:" + i, "secondary")} ${r.status === "Aktif" ? btn("Nonaktifkan", "delResident:" + r.id, "danger") : "Nonaktif"}</td></tr>`).join(""))}`,
     ),
   );
 
@@ -142,7 +184,7 @@ function renderAdminDashboard() {
     block(
       "pembayaran",
       "Pembayaran & Invoice",
-      `<div class="portal-stats"><article><small>Total invoice</small><b>${bills.length}</b><span>Seluruh tagihan tercatat</span></article><article><small>Belum lunas</small><b>${bills.filter((b) => b.status !== "Lunas").length}</b><span>Perlu dipantau</span></article><article><small>Sudah lunas</small><b>${bills.filter((b) => b.status === "Lunas").length}</b><span>Pembayaran terverifikasi</span></article><article><small>Jatuh tempo / terlambat</small><b>${dueAlerts.length}</b><span>Pengingat untuk admin</span></article></div><div class="portal-card"><h3>Pengingat Tagihan untuk Admin</h3><p class="portal-muted">Invoice yang belum lunas dan jatuh tempo dalam 7 hari atau sudah terlambat akan muncul di sini.</p>${dueAlerts.length ? dueAlerts.map((b) => `<div class="portal-ann"><b>${b.name} · ${b.room}</b><p>${money(b.amount)} · Jatuh tempo ${b.due}</p><span class="status-pill">${dueInfo(b)}</span></div>`).join("") : '<p class="portal-muted">Tidak ada tagihan yang perlu segera ditindaklanjuti.</p>'}</div><div class="portal-toolbar">${btn("+ Buat Invoice / Tagihan", "addBill")} ${btn("Ekspor CSV", "exportBills", "secondary")}</div>${table(["Penghuni", "Kamar", "Periode", "Nominal", "Jatuh Tempo", "Pengingat", "Status", "Aksi"], bills.map((b, i) => `<tr><td>${b.name}</td><td>${b.room}</td><td>${b.period || "-"}</td><td>${money(b.amount)}</td><td>${b.due}</td><td>${dueInfo(b)}</td><td><span class="status-pill">${b.status}</span></td><td>${btn("Ubah Status", "billStatus:" + i)}</td></tr>`).join(""))}`,
+      `<div class="portal-stats"><article><small>Total invoice</small><b>${bills.length}</b><span>Seluruh tagihan tercatat</span></article><article><small>Belum lunas</small><b>${bills.filter((b) => b.status !== "Lunas").length}</b><span>Perlu dipantau</span></article><article><small>Sudah lunas</small><b>${bills.filter((b) => b.status === "Lunas").length}</b><span>Pembayaran terverifikasi</span></article><article><small>Jatuh tempo / terlambat</small><b>${dueAlerts.length}</b><span>Pengingat untuk admin</span></article></div><div class="portal-card"><h3>Pengingat Tagihan untuk Admin</h3><p class="portal-muted">Invoice yang belum lunas dan jatuh tempo dalam 7 hari atau sudah terlambat akan muncul di sini.</p>${dueAlerts.length ? dueAlerts.map((b) => `<div class="portal-ann"><b>${escapeHtml(b.name)} · ${escapeHtml(b.room)}</b><p>${money(b.amount)} · Jatuh tempo ${escapeHtml(b.due)}</p><span class="status-pill">${escapeHtml(dueInfo(b))}</span></div>`).join("") : '<p class="portal-muted">Tidak ada tagihan yang perlu segera ditindaklanjuti.</p>'}</div><div class="portal-toolbar">${btn("+ Buat Invoice / Tagihan", "addBill")} ${btn("Ekspor CSV", "exportBills", "secondary")}</div>${table(["Penghuni", "Kamar", "Periode", "Nominal", "Jatuh Tempo", "Pengingat", "Status", "Aksi"], bills.map((b, i) => `<tr><td>${escapeHtml(b.name)}</td><td>${escapeHtml(b.room)}</td><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.due)}</td><td>${escapeHtml(dueInfo(b))}</td><td><span class="status-pill">${escapeHtml(b.status)}</span></td><td>${btn("Ubah Status", "billStatus:" + i)}</td></tr>`).join(""))}`,
     ),
   );
 
@@ -156,11 +198,11 @@ function renderAdminDashboard() {
           .map(
             (r) =>
               `<tr>
-                  <td>${r.name || "Penghuni"}</td>
-                  <td>${r.type}</td>
-                  <td>${r.date}</td>
-                  <td>${r.duration || r.note || "-"}</td>
-                  <td><span class="status-pill">${r.status}</span></td>
+                  <td>${escapeHtml(r.name || "Penghuni")}</td>
+                  <td>${escapeHtml(r.type)}</td>
+                  <td>${escapeHtml(r.date)}</td>
+                  <td>${escapeHtml(r.duration || r.note || "-")}</td>
+                  <td><span class="status-pill">${escapeHtml(r.status)}</span></td>
                   <td>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                       ${btn("Setujui", "approve:" + r.id)}
@@ -184,11 +226,11 @@ function renderAdminDashboard() {
         repairs
           .map(
             (r) => `<tr>
-        <td><b>${r.name || "Penghuni"}</b><br><small class="portal-muted">${r.date || ""}</small></td>
-        <td>${r.room || "-"}</td>
-        <td>${r.area}</td>
-        <td style="white-space:pre-wrap;min-width:180px">${String(r.desc || "").replace(/</g, "&lt;")}</td>
-        <td><span class="status-pill">${r.status}</span></td>
+        <td><b>${escapeHtml(r.name || "Penghuni")}</b><br><small class="portal-muted">${escapeHtml(r.date || "")}</small></td>
+        <td>${escapeHtml(r.room || "-")}</td>
+        <td>${escapeHtml(r.area)}</td>
+        <td style="white-space:pre-wrap;min-width:180px">${escapeHtml(r.desc || "")}</td>
+        <td><span class="status-pill">${escapeHtml(r.status)}</span></td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             ${btn("Diproses", "repairProcess:" + r.id, "secondary")}
@@ -207,7 +249,7 @@ function renderAdminDashboard() {
     block(
       "pengumuman",
       "Pengumuman",
-      `${btn("Buat Pengumuman", "addAnnouncement")}<div class="portal-ann-list">${ann.map((a) => `<article class="portal-ann"><small>${a.date}</small><h3>${a.title}</h3><p>${a.body}</p>${btn("Hapus", "delAnn:" + a.id, "danger")}</article>`).join("") || "<p>Belum ada pengumuman.</p>"}</div>`,
+      `${btn("Buat Pengumuman", "addAnnouncement")}<div class="portal-ann-list">${ann.map((a) => `<article class="portal-ann"><small>${escapeHtml(a.date)}</small><h3>${escapeHtml(a.title)}</h3><p>${escapeHtml(a.body)}</p>${btn("Hapus", "delAnn:" + a.id, "danger")}</article>`).join("") || "<p>Belum ada pengumuman.</p>"}</div>`,
     ),
   );
 
@@ -215,7 +257,7 @@ function renderAdminDashboard() {
     block(
       "pesan",
       "Pesan dari Kontak Website",
-      `${table(["Tanggal", "Nama", "Email", "Nomor Kontak", "Subjek", "Pesan", "Status", "Aksi"], contactMessages.map((m) => `<tr><td>${m.date || "-"}</td><td>${m.name || "-"}</td><td>${m.email || "-"}</td><td>${m.phone || "-"}</td><td>${m.subject || "-"}</td><td style="white-space:pre-wrap;min-width:180px">${String(m.message || "").replace(/</g, "&lt;")}</td><td><span class="status-pill">${m.status || "Baru"}</span></td><td>${btn("Tandai dibaca", "readMessage:" + m.id, "secondary")} ${btn("Hapus", "deleteMessage:" + m.id, "danger")}</td></tr>`).join(""))}`,
+      `${table(["Tanggal", "Nama", "Email", "Nomor Kontak", "Subjek", "Pesan", "Status", "Aksi"], contactMessages.map((m) => `<tr><td>${escapeHtml(m.date || "-")}</td><td>${escapeHtml(m.name || "-")}</td><td>${escapeHtml(m.email || "-")}</td><td>${escapeHtml(m.phone || "-")}</td><td>${escapeHtml(m.subject || "-")}</td><td style="white-space:pre-wrap;min-width:180px">${escapeHtml(m.message || "")}</td><td><span class="status-pill">${escapeHtml(m.status || "Baru")}</span></td><td>${btn("Tandai dibaca", "readMessage:" + m.id, "secondary")} ${btn("Hapus", "deleteMessage:" + m.id, "danger")}</td></tr>`).join(""))}`,
     ),
   );
 
@@ -234,7 +276,7 @@ function renderAdminDashboard() {
     block(
       "akun",
       "Akun & Password Penghuni",
-      `<p class="portal-muted">Username awal menggunakan nomor WhatsApp penghuni. Password awal otomatis menggunakan nomor kamar; admin dapat mengatur ulang password di sini.</p><form id="accountForm" class="portal-form"><label>Pilih penghuni<select name="resident" required>${residents.map((r) => `<option value="${r.id}">${r.name} · Kamar ${r.room}</option>`).join("")}</select></label><label>Password baru<input type="password" name="password" minlength="6" required placeholder="Minimal 6 karakter"></label><label>Konfirmasi password<input type="password" name="confirm" minlength="6" required placeholder="Ulangi password"></label><button class="portal-btn">Perbarui Password Akun</button></form><h3>Daftar Akun Penghuni</h3>${table(["Nama", "Username Login", "Kamar", "Aksi"], residents.map((r) => `<tr><td>${r.name}</td><td><b>${r.username || r.phone || r.name}</b></td><td>${r.room}</td><td>${btn("Reset Password", "resetAccount:" + r.id)}</td></tr>`).join(""))}`,
+      `<p class="portal-muted">Username awal menggunakan nomor WhatsApp penghuni. Password awal otomatis menggunakan nomor kamar; admin dapat mengatur ulang password di sini.</p><form id="accountForm" class="portal-form"><label>Pilih penghuni<select name="resident" required>${residents.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)} · Kamar ${escapeHtml(r.room)}</option>`).join("")}</select></label><label>Password baru<input type="password" name="password" minlength="6" maxlength="72" required placeholder="Minimal 6 karakter"></label><label>Konfirmasi password<input type="password" name="confirm" minlength="6" maxlength="72" required placeholder="Ulangi password"></label><button class="portal-btn">Perbarui Password Akun</button></form><h3>Daftar Akun Penghuni</h3>${table(["Nama", "Username Login", "Kamar", "Aksi"], residents.map((r) => `<tr><td>${escapeHtml(r.name)}</td><td><b>${escapeHtml(r.username || r.phone || r.name)}</b></td><td>${escapeHtml(r.room)}</td><td>${btn("Reset Password", "resetAccount:" + r.id)}</td></tr>`).join(""))}`,
     ),
   );
 
@@ -253,16 +295,16 @@ function renderRoomRows() {
     tbody.innerHTML = rows.length
       ? rows
           .map(
-            (r) => `<tr>
-                <td><b>${r.no}</b></td>
-                <td>${money(r.price)}</td>
-                <td><span class="status-pill">${r.status}</span></td>
-                <td>${r.resident}</td>
+            (r) =>             `<tr>
+                  <td><b>${escapeHtml(r.no)}</b></td>
+                  <td>${money(r.price)}</td>
+                  <td><span class="status-pill">${escapeHtml(r.status)}</span></td>
+                  <td>${escapeHtml(r.resident)}</td>
                 <td>
                   ${
                     r.status === "Terisi"
                       ? '<small class="portal-muted">Sedang ditempati</small>'
-                      : `<select class="room-status-select" data-id="${r.id_kamar}" style="padding:6px 10px;border-radius:8px;border:1px solid #d5d7d0;background:#fff;cursor:pointer;">
+                      : `<select class="room-status-select" data-id="${escapeHtml(r.id_kamar)}" style="padding:6px 10px;border-radius:8px;border:1px solid #d5d7d0;background:#fff;cursor:pointer;">
                           <option value="Kosong" ${r.status === "Kosong" ? "selected" : ""}>Kosong (Tersedia)</option>
                           <option value="Diperbaiki" ${r.status === "Diperbaiki" ? "selected" : ""}>Diperbaiki</option>
                           <option value="Tidak Dapat Ditempati" ${r.status === "Tidak Dapat Ditempati" ? "selected" : ""}>Tidak Dapat Ditempati</option>
@@ -309,16 +351,16 @@ function bindDynamicEvents() {
       if (!sel) return;
       const id_kamar = sel.dataset.id;
       const status = sel.value;
-      const out = await postJSON("api/admin.php?action=update_room_status", {
-        id_kamar,
-        status,
-      });
-      if (out.success) {
+      try {
+        const out = await postJSON("api/admin.php?action=update_room_status", {
+          id_kamar,
+          status,
+        });
         toast(out.message || "Status kamar diperbarui.");
-        loadAdminData();
-      } else {
-        toast(out.message || "Gagal mengubah status kamar.");
-        loadAdminData();
+        await loadAdminData();
+      } catch (error) {
+        console.error("Gagal mengubah status kamar:", error);
+        toast(error instanceof Error ? error.message : "Gagal mengubah status kamar.");
       }
     });
 
@@ -329,15 +371,16 @@ function bindDynamicEvents() {
       toast("Konfirmasi password tidak sama.");
       return;
     }
-    const out = await postJSON("api/admin.php?action=reset_password", {
-      residentId: d.resident,
-      password: d.password,
-    });
-    if (out.success) {
+    try {
+      const out = await postJSON("api/admin.php?action=reset_password", {
+        residentId: d.resident,
+        password: d.password,
+      });
       toast(out.message || "Password akun berhasil diperbarui di database.");
       e.target.reset();
-    } else {
-      toast(out.message || "Gagal memperbarui password.");
+    } catch (error) {
+      console.error("Gagal memperbarui password:", error);
+      toast(error instanceof Error ? error.message : "Gagal memperbarui password.");
     }
   });
 
@@ -366,25 +409,72 @@ function bindDynamicEvents() {
   targets.forEach((t) => t && observer.observe(t));
 }
 
+async function readAdminResponse(response) {
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+
+  if (response.status === 401) {
+    throw new Error("Sesi admin berakhir. Silakan masuk kembali.");
+  }
+  if (response.status === 403) {
+    throw new Error("Akses ditolak. Endpoint ini hanya untuk admin.");
+  }
+  if (!response.ok || !data || data.success !== true) {
+    throw new Error(
+      data && typeof data.message === "string"
+        ? data.message
+        : "Permintaan admin gagal diproses.",
+    );
+  }
+
+  return data;
+}
+
+async function sendAdminRequest(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error("Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.");
+  }
+
+  return readAdminResponse(response);
+}
+
 async function postJSON(url, payload) {
-  const res = await fetch(url, {
+  return sendAdminRequest(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return res.json();
+}
+
+async function postFormData(url, formData) {
+  return sendAdminRequest(url, {
+    method: "POST",
+    body: formData,
+  });
 }
 
 function modal(title, fields, callback) {
   let wrap = document.createElement("div");
   wrap.className = "portal-modal";
-  wrap.innerHTML = `<div class="portal-modal-box"><h2>${title}</h2><form class="portal-form">${fields}<div class="portal-modal-actions"><button class="portal-btn">Simpan</button><button type="button" class="portal-btn secondary" data-close>Batal</button></div></form></div>`;
+  wrap.innerHTML = `<div class="portal-modal-box"><h2>${escapeHtml(title)}</h2><form class="portal-form">${fields}<div class="portal-modal-actions"><button class="portal-btn">Simpan</button><button type="button" class="portal-btn secondary" data-close>Batal</button></div></form></div>`;
   document.body.append(wrap);
   wrap.querySelector("[data-close]").onclick = () => wrap.remove();
   wrap.querySelector("form").onsubmit = async (e) => {
     e.preventDefault();
-    await callback(e.target);
-    wrap.remove();
+    try {
+      const shouldClose = await callback(e.target);
+      if (shouldClose !== false) wrap.remove();
+    } catch (error) {
+      console.error("Aksi pada dialog admin gagal:", error);
+      toast(error instanceof Error ? error.message : "Permintaan gagal diproses.");
+    }
   };
 }
 
@@ -393,35 +483,80 @@ document.addEventListener("click", async (e) => {
   if (!a) return;
   let [act, param] = a.split(":");
 
+  try {
   if (act === "addResident") {
     const emptyRooms = rooms.filter((r) => r.status === "Kosong");
     modal(
       "Tambah Penghuni & Data Keamanan",
       `
         <label>Nama lengkap<input name="name" required placeholder="Masukkan nama lengkap penghuni"></label>
+        <label>Email<input name="email" type="email" maxlength="50" required placeholder="nama@email.com"></label>
         <label>Nomor HP / WhatsApp<input name="phone" type="tel" required placeholder="08xxxxxxxxxx"></label>
-        <label>Pilih kamar kosong<select name="room" required>${emptyRooms.map((r) => `<option value="${r.no}">${r.no} · Grade ${r.grade}</option>`).join("")}</select></label>
+        <label>Pilih kamar kosong<select name="room" required>${emptyRooms.map((r) => `<option value="${escapeHtml(r.id_kamar)}">${escapeHtml(r.no)} · Grade ${escapeHtml(r.grade)}</option>`).join("")}</select></label>
         <label>Username Akun (Login)<input name="username" required placeholder="Buat username untuk login penghuni"></label>
-        <label>Password Akun<input name="password" type="password" minlength="6" required placeholder="Minimal 6 karakter"></label>
+        <label>Password Akun<input name="password" type="password" minlength="6" maxlength="72" required placeholder="Minimal 6 karakter"></label>
+        <label>Tanggal rencana keluar<input name="leaseEnd" type="date" required></label>
         <label>Foto KTP (JPG/PNG/PDF)<input name="ktp" type="file" accept="image/*,.pdf"></label>
         <label>Surat perjanjian sewa (PDF/JPG/PNG)<input name="agreement" type="file" accept="image/*,.pdf"></label>
         <p class="portal-muted">Penghuni akan masuk ke portal menggunakan Username dan Password yang Anda buat di atas.</p>
       `,
       async (form) => {
         const fd = new FormData(form);
-        const res = await fetch("api/admin.php?action=add_resident", {
-          method: "POST",
-          body: fd,
-        });
-        const out = await res.json();
-        if (out.success) {
-          toast("Penghuni & akun berhasil disimpan ke database!");
-          loadAdminData();
-        } else {
-          toast(out.message || "Gagal menambah penghuni.");
+        await postFormData("api/admin.php?action=add_resident", fd);
+        toast("Penghuni & akun berhasil disimpan ke database!");
+        await loadAdminData();
+        return true;
+      },
+    );
+  }
+
+  if (act === "editResident") {
+    const resident = residents.find((item) => String(item.id) === param);
+    if (!resident) {
+      toast("Data penghuni tidak ditemukan. Muat ulang dashboard.");
+      return;
+    }
+
+    modal(
+      "Edit Data Penghuni",
+      `
+        <label>Nama lengkap<input name="name" maxlength="50" value="${escapeHtml(resident.name)}" required></label>
+        <label>Email<input name="email" type="email" maxlength="50" value="${escapeHtml(resident.email || "")}" required></label>
+        <label>Nomor HP / WhatsApp<input name="phone" type="tel" maxlength="20" value="${escapeHtml(resident.phone || "")}"></label>
+        <p class="portal-muted">Alamat belum dapat diedit karena belum tersedia sebagai kolom pada database.</p>
+      `,
+      async (form) => {
+        const formData = new FormData(form);
+        try {
+          const out = await postJSON("api/admin.php?action=update_resident", {
+            id: resident.id,
+            name: formData.get("name"),
+            email: formData.get("email"),
+            phone: formData.get("phone"),
+          });
+          if (!out.success) {
+            toast(out.message || "Gagal memperbarui data penghuni.");
+            return false;
+          }
+
+          toast(out.message || "Data penghuni berhasil diperbarui.");
+          await loadAdminData();
+          return true;
+        } catch (error) {
+          console.error("Gagal memperbarui data penghuni:", error);
+          toast(error instanceof Error ? error.message : "Gagal memperbarui data penghuni.");
+          return false;
         }
       },
     );
+  }
+
+  if (act === "delResident") {
+    if (confirm("Nonaktifkan akun penghuni? Riwayat sewa dan transaksi akan tetap disimpan.")) {
+      const out = await postJSON("api/admin.php?action=del_resident", { id: param });
+      toast(out.message || (out.success ? "Akun penghuni dinonaktifkan." : "Gagal menonaktifkan akun."));
+      loadAdminData();
+    }
   }
 
   if (act === "viewDocs") {
@@ -431,19 +566,20 @@ document.addEventListener("click", async (e) => {
     const renderPreview = (title, filePath) => {
       if (!filePath) {
         return `<div class="portal-card" style="margin-bottom:12px;">
-            <b>${title}</b>
+            <b>${escapeHtml(title)}</b>
             <p class="portal-muted" style="margin-top:6px;">Belum ada dokumen yang diunggah.</p>
           </div>`;
       }
       const isPdf = /\.pdf$/i.test(filePath);
+      const secureUrl = `api/document.php?file=${encodeURIComponent(filePath)}`;
       const previewEl = isPdf
-        ? `<iframe src="${filePath}" style="width:100%;height:320px;border:1px solid #d5d7d0;border-radius:8px;margin-top:8px;"></iframe>`
-        : `<img src="${filePath}" alt="${title}" style="width:100%;max-height:320px;object-fit:contain;border:1px solid #d5d7d0;border-radius:8px;margin-top:8px;background:#f8f9f7;">`;
+        ? `<a href="${secureUrl}" class="portal-btn secondary" download>Unduh PDF</a>`
+        : `<img src="${secureUrl}" alt="${escapeHtml(title)}" style="width:100%;max-height:320px;object-fit:contain;border:1px solid #d5d7d0;border-radius:8px;margin-top:8px;background:#f8f9f7;">`;
 
       return `<div class="portal-card" style="margin-bottom:12px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <b>${title}</b>
-            <a href="${filePath}" target="_blank" rel="noopener" class="portal-btn secondary" style="text-decoration:none;padding:6px 12px;font-size:13px;">Buka di Tab Baru ↗</a>
+            <a href="${secureUrl}" target="_blank" rel="noopener" class="portal-btn secondary" style="text-decoration:none;padding:6px 12px;font-size:13px;">Buka di Tab Baru ↗</a>
           </div>
           ${previewEl}
         </div>`;
@@ -452,8 +588,8 @@ document.addEventListener("click", async (e) => {
     let wrap = document.createElement("div");
     wrap.className = "portal-modal";
     wrap.innerHTML = `<div class="portal-modal-box" style="max-width:640px;width:92%;max-height:90vh;overflow-y:auto;">
-        <h2>Dokumen Penghuni · ${r.name}</h2>
-        <p class="portal-muted" style="margin-bottom:14px;">ID: ${r.id} · Kamar: ${r.room || "-"} · Kontak: ${r.phone || "-"}</p>
+        <h2>Dokumen Penghuni · ${escapeHtml(r.name)}</h2>
+        <p class="portal-muted" style="margin-bottom:14px;">ID: ${escapeHtml(r.id)} · Kamar: ${escapeHtml(r.room || "-")} · Kontak: ${escapeHtml(r.phone || "-")}</p>
         ${renderPreview("Foto KTP / Identitas", r.foto_ktp)}
         ${renderPreview("Surat Perjanjian Sewa", r.file_perjanjian)}
         <div class="portal-modal-actions">
@@ -469,12 +605,16 @@ document.addEventListener("click", async (e) => {
 
   if (act === "billStatus") {
     const b = bills[Number(param)];
+    if (!b) {
+      toast("Data tagihan tidak ditemukan. Muat ulang dashboard.");
+      return;
+    }
     await postJSON("api/admin.php?action=toggle_bill", {
       id: b.id,
       currentStatus: b.status,
     });
     toast("Status pembayaran diperbarui.");
-    loadAdminData();
+    await loadAdminData();
   }
 
   if (act === "approve" || act === "reject") {
@@ -483,22 +623,14 @@ document.addEventListener("click", async (e) => {
       status: act === "approve" ? "Disetujui" : "Ditolak",
     });
     toast("Status reservasi diperbarui.");
-    loadAdminData();
-  }
-  if (act === "approve" || act === "reject") {
-    await postJSON("api/admin.php?action=update_reservation", {
-      id: param,
-      status: act === "approve" ? "Disetujui" : "Ditolak",
-    });
-    toast("Status reservasi diperbarui.");
-    loadAdminData();
+    await loadAdminData();
   }
 
   if (act === "delReservation") {
     if (confirm("Hapus data reservasi ini dari database?")) {
       await postJSON("api/admin.php?action=del_reservation", { id: param });
       toast("Data reservasi berhasil dihapus.");
-      loadAdminData();
+      await loadAdminData();
     }
   }
 
@@ -508,14 +640,14 @@ document.addEventListener("click", async (e) => {
       status: act === "repairDone" ? "Selesai" : "Diproses",
     });
     toast("Status keluhan diperbarui.");
-    loadAdminData();
+    await loadAdminData();
   }
 
   if (act === "delRepair") {
     if (confirm("Hapus laporan perbaikan & keluhan ini dari database?")) {
       await postJSON("api/admin.php?action=del_repair", { id: param });
       toast("Laporan keluhan berhasil dihapus.");
-      loadAdminData();
+      await loadAdminData();
     }
   }
 
@@ -531,7 +663,8 @@ document.addEventListener("click", async (e) => {
         const d = Object.fromEntries(new FormData(form));
         await postJSON("api/admin.php?action=add_ann", d);
         toast("Pengumuman diterbitkan.");
-        loadAdminData();
+        await loadAdminData();
+        return true;
       },
     );
   }
@@ -539,18 +672,18 @@ document.addEventListener("click", async (e) => {
   if (act === "delAnn") {
     await postJSON("api/admin.php?action=del_ann", { id: param });
     toast("Pengumuman dihapus.");
-    loadAdminData();
+    await loadAdminData();
   }
 
   if (act === "readMessage") {
     await postJSON("api/admin.php?action=read_msg", { id: param });
-    loadAdminData();
+    await loadAdminData();
   }
 
   if (act === "deleteMessage") {
     if (confirm("Hapus pesan kontak ini?")) {
       await postJSON("api/admin.php?action=del_msg", { id: param });
-      loadAdminData();
+      await loadAdminData();
     }
   }
 
@@ -559,24 +692,21 @@ document.addEventListener("click", async (e) => {
     modal(
       "Reset Password · " + resident.name,
       `
-        <label>Password baru<input type="password" name="password" minlength="6" required placeholder="Minimal 6 karakter"></label>
-        <label>Konfirmasi password<input type="password" name="confirm" minlength="6" required placeholder="Ulangi password"></label>
+        <label>Password baru<input type="password" name="password" minlength="6" maxlength="72" required placeholder="Minimal 6 karakter"></label>
+        <label>Konfirmasi password<input type="password" name="confirm" minlength="6" maxlength="72" required placeholder="Ulangi password"></label>
       `,
       async (form) => {
         const d = Object.fromEntries(new FormData(form));
         if (d.password !== d.confirm) {
           toast("Konfirmasi password tidak sama.");
-          return;
+          return false;
         }
         const out = await postJSON("api/admin.php?action=reset_password", {
           residentId: param,
           password: d.password,
         });
-        if (out.success) {
-          toast(out.message || "Password akun berhasil diperbarui.");
-        } else {
-          toast(out.message || "Gagal memperbarui password.");
-        }
+        toast(out.message || "Password akun berhasil diperbarui.");
+        return true;
       },
     );
   }
@@ -600,6 +730,10 @@ document.addEventListener("click", async (e) => {
     link.download = "laporan-kosans.csv";
     link.click();
     URL.revokeObjectURL(url);
+  }
+  } catch (error) {
+    console.error("Gagal memproses aksi admin:", error);
+    toast(error instanceof Error ? error.message : "Aksi admin gagal diproses.");
   }
 });
 

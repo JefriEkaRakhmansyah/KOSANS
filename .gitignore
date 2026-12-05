@@ -7,3 +7,12 @@ Thumbs.db
 
 # File sementara
 *.log
+
+# Dokumen upload penghuni
+uploads/*
+!uploads/.htaccess
+!uploads/web.config
+
+# Konfigurasi dan log Playwright lokal
+.playwright-mcp/
+.vscode/mcp.json
