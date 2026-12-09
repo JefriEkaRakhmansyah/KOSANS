@@ -228,9 +228,9 @@ function renderPortal() {
     ).join("<br>");
     const schedule = application.schedule.map((item) => {
       const letter = item.surat_status === "Berhasil" && item.id_surat
-        ? `<a class="portal-btn secondary" target="_blank" rel="noopener" href="api/installment_letter.php?id=${encodeURIComponent(item.id_surat)}">${escapeHtml(item.nomor_surat || "Surat tagihan")}</a>`
+        ? `<a class="portal-btn secondary installment-active-letter" target="_blank" rel="noopener" href="api/installment_letter.php?id=${encodeURIComponent(item.id_surat)}">${escapeHtml(item.nomor_surat || "Surat tagihan")}</a>`
         : `<span class="portal-muted">Surat ${escapeHtml(item.surat_status || "belum tersedia")}</span>`;
-      return `<li>Cicilan ${escapeHtml(item.nomor_cicilan)} · ${money(item.nominal)} · ${escapeHtml(item.payment_status || "Belum dibayar")} · ${letter}</li>`;
+      return `<li class="installment-active-row"><div class="installment-active-main"><div class="installment-active-identity"><strong>Cicilan ${escapeHtml(item.nomor_cicilan)}</strong><small>Jatuh tempo ${escapeHtml(item.jatuh_tempo || "-")}</small></div><strong class="installment-active-amount">${money(item.nominal)}</strong></div><div class="installment-active-status"><span class="installment-payment-badge">${escapeHtml(item.payment_status || "Belum dibayar")}</span></div><div class="installment-active-reference">${letter}</div></li>`;
     }).join("");
     const actions = application.status === "Menunggu penghuni"
       ? `<button class="portal-btn" onclick="respondInstallment(${index}, 'setuju')">Setujui Usulan</button> <button class="portal-btn secondary" onclick="respondInstallment(${index}, 'tolak')">Tolak Usulan</button>`
@@ -239,7 +239,7 @@ function renderPortal() {
         : application.status === "Aktif"
           ? '<span class="portal-muted">Jadwal cicilan aktif</span>'
           : "";
-    return `<article class="portal-card"><h4>${escapeHtml(application.id_pengajuan)} · Tagihan ${escapeHtml(application.kode_tagihan)}</h4><p class="portal-muted">Total induk ${money(application.nominal_induk)} · Periode ${escapeHtml(application.periode)} · Status ${escapeHtml(application.status)}</p><p>Usulan revisi ${escapeHtml(application.nomor_revisi || "-")}:</p><ul>${proposal}</ul>${approvals ? `<p>${approvals}</p>` : ""}${schedule ? `<h4>Jadwal aktif</h4><ul>${schedule}</ul>` : ""}<div class="portal-toolbar">${actions}</div></article>`;
+    return `<article class="portal-card"><h4>${escapeHtml(application.id_pengajuan)} · Tagihan ${escapeHtml(application.kode_tagihan)}</h4><p class="portal-muted">Total induk ${money(application.nominal_induk)} · Periode ${escapeHtml(application.periode)} · Status ${escapeHtml(application.status)}</p><p>Usulan revisi ${escapeHtml(application.nomor_revisi || "-")}:</p><ul>${proposal}</ul>${approvals ? `<p>${approvals}</p>` : ""}${schedule ? `<section class="installment-active-block"><h4>Jadwal Aktif</h4><ul class="installment-active-schedule">${schedule}</ul></section>` : ""}<div class="portal-toolbar">${actions}</div></article>`;
   }).join("");
   sections.push(
     block(

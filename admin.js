@@ -104,6 +104,41 @@ const table = (heads, rows) =>
 const block = (id, title, body) =>
   `<section class="portal-section" id="admin-${escapeHtml(id)}"><div class="portal-section-heading"><div><small>KOSAN'S · ADMINISTRATOR</small><h2>${escapeHtml(title)}</h2></div><span class="section-heading-mark" aria-hidden="true">⌂</span></div><div class="portal-section-body">${body}</div></section>`;
 
+function activateAdminSection(id) {
+  const item = nav.find((entry) => `admin-${entry[0]}` === id);
+  const target = document.getElementById(id);
+  if (!item || !target) return false;
+
+  document.querySelectorAll("#portalNav a").forEach((link) => {
+    const active = link.hash === `#${id}`;
+    link.classList.toggle("active", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  $("#pageTitle").textContent = item[2];
+  return true;
+}
+
+function syncAdminLocationHash(scrollToTarget = false) {
+  const id = window.location.hash.slice(1);
+  if (!id) return activateAdminSection("admin-dashboard");
+
+  const target = document.getElementById(id);
+  if (!target) return false;
+  activateAdminSection(id);
+  if (scrollToTarget) {
+    window.requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({ block: "start" });
+    });
+  }
+  return true;
+}
+
+window.addEventListener("hashchange", () => syncAdminLocationHash(true));
+
+let adminDashboardRendered = false;
+let adminSectionObserver = null;
+
 async function loadAdminData() {
   try {
     const res = await fetch("api/admin.php?action=init");
@@ -151,7 +186,18 @@ async function loadAdminData() {
     renderAdminDashboard();
   } catch (err) {
     console.error("Gagal mengambil data admin:", err);
-    toast(err instanceof Error ? err.message : "Gagal memuat data dashboard.");
+    const message = err instanceof Error ? err.message : "Gagal memuat data dashboard.";
+    if (!adminDashboardRendered) {
+      const content = $("#portalContent");
+      if (content) {
+        content.innerHTML = `<section class="portal-card" role="alert"><h2>Dashboard admin belum dapat dimuat</h2><p>${escapeHtml(message)}</p><a class="portal-btn secondary" href="masuk.html">Kembali ke halaman masuk</a></section>`;
+      }
+      document.querySelectorAll("#portalNav a").forEach((link) => {
+        link.classList.remove("active");
+        link.removeAttribute("aria-current");
+      });
+    }
+    toast(message);
   }
 }
 
@@ -419,6 +465,8 @@ function renderAdminDashboard() {
   $("#portalContent").innerHTML = sections.join("");
   bindDynamicEvents();
   renderRoomRows();
+  adminDashboardRendered = true;
+  syncAdminLocationHash(Boolean(window.location.hash));
   window.dispatchEvent(new Event("admin-dashboard-rendered"));
 }
 
@@ -553,27 +601,20 @@ function bindDynamicEvents() {
 
   const links = [...document.querySelectorAll("#portalNav a")];
   const targets = nav.map((x) => document.getElementById("admin-" + x[0]));
-  function activateSection(id) {
-    links.forEach((a) => {
-      const active = a.hash === "#" + id;
-      a.classList.toggle("active", active);
-    });
-    const item = nav.find((x) => "#admin-" + x[0] === "#" + id);
-    if (item) $("#pageTitle").textContent = item[2];
-  }
-  links.forEach((a) =>
-    a.addEventListener("click", () => activateSection(a.hash.slice(1))),
-  );
-  const observer = new IntersectionObserver(
+  links.forEach((link) => {
+    link.onclick = () => activateAdminSection(link.hash.slice(1));
+  });
+  adminSectionObserver?.disconnect();
+  adminSectionObserver = new IntersectionObserver(
     (entries) => {
       const visible = entries
         .filter((en) => en.isIntersecting)
         .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-      if (visible) activateSection(visible.target.id);
+      if (visible) activateAdminSection(visible.target.id);
     },
     { rootMargin: "-18% 0px -65% 0px", threshold: [0, 0.1, 0.25, 0.5] },
   );
-  targets.forEach((t) => t && observer.observe(t));
+  targets.forEach((target) => target && adminSectionObserver.observe(target));
 }
 
 async function readAdminResponse(response) {

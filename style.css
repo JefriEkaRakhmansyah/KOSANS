@@ -108,7 +108,7 @@
 .logo-mark{display:inline-flex!important;width:46px;height:46px;align-items:center;justify-content:center;border:0!important;background:transparent!important;padding:0!important}
 .logo-mark svg{width:100%;height:100%;fill:none;stroke:#68735d;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 .portal-layout{display:flex;min-height:100vh;background:#f7f7f2;color:#27332b}.portal-sidebar{width:248px;flex:0 0 248px;background:#243b30;color:#fff;display:flex;flex-direction:column;padding:24px 16px;position:sticky;top:0;height:100vh}.portal-brand{display:grid;grid-template-columns:48px 1fr;align-items:center;column-gap:10px;color:white;text-decoration:none;padding:0 8px 25px;border-bottom:1px solid #ffffff24}.portal-brand b{font-size:18px;letter-spacing:2px}.portal-brand small{grid-column:2;color:#c7d0c4;font-size:10px;letter-spacing:1px}.portal-sidebar nav{display:grid;gap:6px;margin-top:24px}.portal-sidebar nav a,.portal-exit{color:#e4e9e2;text-decoration:none;padding:12px 13px;border-radius:10px;font-size:13px;display:flex;gap:12px;align-items:center}.portal-sidebar nav a span{width:18px;text-align:center;font-size:17px}.portal-sidebar nav a:hover,.portal-sidebar nav a.active{background:#49634e;color:white}.portal-exit{margin-top:auto;border-top:1px solid #ffffff24;border-radius:0;padding-top:20px}.portal-main{min-width:0;flex:1;padding:30px clamp(18px,4vw,54px);max-width:1600px;margin:0 auto}.portal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}.portal-head small{font-size:10px;letter-spacing:1.7px;color:#7b8779}.portal-head h1{font-size:26px;margin:5px 0 0;color:#263a2e}.portal-user{display:flex;align-items:center;gap:10px;font-size:13px}.portal-hero{background:linear-gradient(120deg,#e9eee5,#f4eee4);padding:30px;border-radius:18px;margin-bottom:22px}.portal-hero>p:first-child{font-size:10px;letter-spacing:1.5px;color:#65735f}.portal-hero h2{font-size:27px;margin:8px 0;color:#294332}.portal-hero p{color:#68736a;font-size:13px}.portal-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}.portal-stats article,.portal-card{background:white;border:1px solid #e9ece5;border-radius:15px;padding:20px;box-shadow:0 5px 20px #273b3010}.portal-stats small{display:block;color:#778176;font-size:11px}.portal-stats b{display:block;font-size:24px;color:#2f4937;margin:8px 0}.portal-stats span{font-size:10px;color:#778176}.portal-card{margin:18px 0}.portal-card h2{font-size:18px;margin:0 0 18px;color:#2b4031}.portal-card h3{font-size:15px}.portal-actions,.portal-facilities{display:flex;flex-wrap:wrap;gap:10px}.portal-actions a,.portal-facilities span{background:#f1f4ee;border:1px solid #e1e8dd;color:#36513b;text-decoration:none;border-radius:10px;padding:13px 16px;font-size:12px}.portal-table-wrap{overflow:auto}.portal-table{width:100%;border-collapse:collapse;font-size:12px;min-width:600px}.portal-table th,.portal-table td{text-align:left;padding:12px;border-bottom:1px solid #edf0eb}.portal-table th{color:#687568;background:#f8faf7;font-weight:600}.portal-btn{border:0;background:#365640;color:#fff;border-radius:8px;padding:9px 13px;font-size:11px;cursor:pointer;margin:3px}.portal-btn:hover{background:#243b30}.portal-btn.danger{background:#a34e45}.portal-btn.secondary{background:#e9eee7;color:#344638}.portal-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}.portal-toolbar input,.portal-toolbar select{padding:10px;border:1px solid #dce3d9;border-radius:8px;background:white}.portal-form{display:grid;gap:13px;max-width:620px}.portal-form label{display:grid;gap:6px;font-size:12px;color:#536153}.portal-form input,.portal-form select,.portal-form textarea{width:100%;box-sizing:border-box;border:1px solid #dce3d9;border-radius:8px;padding:11px;font:inherit;background:white}.portal-form textarea{min-height:90px}.portal-form button{justify-self:start}.portal-room{display:flex;gap:20px;align-items:center}.portal-room img{width:220px;height:150px;object-fit:cover;border-radius:12px}.portal-ann{padding:14px 0;border-bottom:1px solid #edf0eb}.portal-ann small,.portal-muted{font-size:11px;color:#7b8779}.portal-list-item{font-size:12px;padding:10px;background:#f7f8f5;border-radius:8px}.portal-modal{position:fixed;inset:0;background:#14251dcc;display:grid;place-items:center;z-index:1000;padding:18px}.portal-modal-box{background:white;border-radius:16px;padding:24px;width:min(520px,100%);max-height:90vh;overflow:auto}.portal-modal-box h2{margin-top:0}.portal-modal-actions{display:flex;gap:8px}.status-pill{display:inline-block;padding:5px 9px;border-radius:20px;background:#f5edda;color:#876a2d;font-size:10px}.portal-layout.admin-layout-v2 .portal-sidebar{background:#203a2d}
-@media(max-width:850px){.portal-sidebar{width:205px;flex-basis:205px}.portal-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.portal-main{padding:22px 16px}}
+@media(max-width:900px){.portal-sidebar{width:205px;flex-basis:205px}.portal-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.portal-main{padding:22px 16px}}
 @media(max-width:620px){.portal-layout{display:block}.portal-sidebar{position:relative;width:auto;height:auto;padding:14px}.portal-brand{padding-bottom:12px}.portal-sidebar nav{display:flex;overflow:auto;margin-top:12px}.portal-sidebar nav a{white-space:nowrap;padding:9px}.portal-exit{display:flex;margin-top:0;border-top:0;padding:8px 13px}.portal-main{padding:18px 12px}.portal-head h1{font-size:21px}.portal-stats{gap:8px}.portal-stats article{padding:13px}.portal-stats b{font-size:19px}.portal-room{align-items:flex-start;flex-direction:column}.portal-room img{width:100%}}
 
 
@@ -358,6 +358,20 @@ html{scroll-behavior:smooth;scroll-padding-top:24px}
 .installment-payment-reference{display:grid;justify-items:start;gap:5px;min-width:0}
 .installment-payment-reference strong{color:#3f5b43;font-size:11px;overflow-wrap:anywhere}
 .installment-letter-link{min-height:30px;padding:6px 9px;font-size:10px}
+.installment-active-block{display:grid;gap:9px;min-width:0}
+.installment-active-block>h4{margin:0;color:#344a38;font-size:14px}
+.installment-active-schedule{display:grid;gap:14px;min-width:0;margin:0;padding:0;list-style:none}
+.installment-active-row{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;padding:12px;border:1px solid #e5ebe2;border-radius:10px;background:#fafbf8}
+.installment-active-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:start;gap:8px;min-width:0}
+.installment-active-identity{display:grid;gap:4px;min-width:0}
+.installment-active-identity strong{color:#344a38;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.installment-active-identity small{color:#788477;font-size:10px;line-height:1.4}
+.installment-active-amount{justify-self:end;min-width:0;max-width:100%;color:#355b40;font-size:clamp(12px,2vw,14px);line-height:1.4;text-align:right;overflow-wrap:anywhere}
+.installment-active-status{display:flex;align-items:center;min-width:0;padding-top:8px;border-top:1px solid #e8eee5}
+.installment-active-status .installment-payment-badge{max-width:100%;white-space:normal;line-height:1.35;overflow-wrap:anywhere}
+.installment-active-reference{display:flex;min-width:0;max-width:100%}
+.installment-active-reference .portal-muted{min-width:0;overflow-wrap:anywhere}
+.installment-active-letter{display:flex;align-items:center;justify-content:flex-start;box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:44px;margin:0;padding:8px 11px;white-space:normal;line-height:1.35;text-align:left;overflow-wrap:anywhere}
 .installment-approval-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .installment-approval-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px;padding:10px 12px;border:1px solid #e8eee5;border-radius:10px;background:#fafbf8;color:#526253;font-size:11px;font-weight:700}
 .installment-approval-item small{grid-column:1/-1;color:#788477;font-size:10px;font-weight:500;line-height:1.5;overflow-wrap:anywhere}
@@ -521,4 +535,128 @@ html{scroll-behavior:smooth;scroll-padding-top:24px}
  .analytics-table td[colspan]::before{display:none}
  .analytics-panel{padding:14px}
  .analytics-legend{gap:9px}
+}
+
+.mobile-nav-actions{display:none}
+img,video,canvas{max-width:100%}
+input,select,textarea,button{max-width:100%;min-width:0}
+.portal-section-body,.portal-section-body>*,
+.tenant-panel,.portal-card,.portal-modal-box,.admin-modal-card,
+.tenant-payment-dialog,.room-detail-panel,.expense-module,.analytics-report{min-width:0}
+.portal-table-wrap,.tenant-table-wrap,.admin-table-wrap,
+.expense-table-wrap,.installment-schedule-wrap,.analytics-table-scroll{
+ max-width:100%;
+ overflow-x:auto;
+ -webkit-overflow-scrolling:touch;
+}
+.portal-section-heading>div{min-width:0}
+.portal-section-heading h2{overflow-wrap:anywhere}
+.tenant-nav{max-width:100%;overflow-x:auto;overflow-y:hidden}
+.portal-sidebar nav{max-width:100%;overflow-x:auto;overflow-y:hidden}
+.portal-sidebar nav a{min-height:44px}
+.portal-modal-actions,.invoice-actions,.tenant-action-row{flex-wrap:wrap}
+
+@media(max-width:900px){
+ .site-header{gap:12px}
+ .main-nav{gap:clamp(8px,1.5vw,14px)}
+ .main-nav a{font-size:clamp(10px,1.35vw,12px)}
+ .header-actions{gap:6px}
+ .header-actions .btn{padding:9px 10px}
+ .admin-sidebar{min-width:0}
+ .admin-main,.tenant-main,.portal-main{min-width:0}
+}
+
+@media(max-width:700px){
+ .hero-actions{flex-wrap:wrap}
+ .card-bottom,.detail-price-row{flex-wrap:wrap}
+ .catalog-room-title{min-width:0}
+ .auth-wrap{padding:28px 16px}
+ .auth-card{width:100%;max-width:440px;padding:clamp(20px,6vw,27px)}
+ .auth-card h1{font-size:clamp(26px,8vw,32px)}
+ .field textarea,.modal-form textarea,.portal-form textarea,.admin-form textarea{min-height:100px}
+ .form-card,.contact-info{min-width:0;padding:clamp(18px,5vw,30px)}
+ .form-card button,.auth-card>button,.portal-form button,.tenant-payment-actions button{min-height:44px}
+ .portal-head{flex-wrap:wrap;gap:10px}
+ .portal-user{margin-left:auto}
+ .portal-head h1{overflow-wrap:anywhere}
+ .portal-modal-actions{gap:8px}
+ .portal-modal-actions .portal-btn{flex:1 1 120px}
+ .portal-toolbar{align-items:stretch}
+ .portal-toolbar input,.portal-toolbar select{width:100%;min-width:0}
+ .tenant-payment-method{min-height:64px}
+ .tenant-payment-summary{grid-template-columns:minmax(0,1fr) minmax(0,auto)}
+ .tenant-payment-summary>*{min-width:0;overflow-wrap:anywhere}
+}
+
+@media(max-width:480px){
+ .container{width:calc(100% - 32px)}
+ .section{padding:36px 0}
+ .hero-copy{padding-right:16px;padding-left:16px}
+ .hero h1{font-size:clamp(32px,10vw,40px)}
+ .hero-actions .btn{flex:1 1 135px;padding:11px 12px}
+ .grid-3,.grid-2,.split,.contact-layout{grid-template-columns:minmax(0,1fr)}
+ .facility-list,.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .feature,.card-body{padding:18px}
+ .page-hero{padding:32px 0}
+ .page-hero .page-title{font-size:clamp(31px,9vw,38px)}
+ .contact-info,.form-card{border-radius:13px}
+ .footer-inner{gap:14px}
+ .footer-bottom{overflow-wrap:anywhere}
+ .auth-wrap{padding:20px 12px}
+ .portal-main{padding-right:12px;padding-left:12px}
+ .portal-section-heading{gap:8px}
+ .portal-section-heading h2{font-size:clamp(18px,6vw,20px)}
+ .portal-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .portal-stats article{min-width:0}
+ .portal-dashboard-grid,.expense-summary-grid{grid-template-columns:minmax(0,1fr)}
+ .expense-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .installment-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tenant-payment-dialog{width:100%;max-width:480px}
+ .tenant-payment-methods{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tenant-qris-panel,.tenant-offline-panel{min-width:0}
+ .tenant-payment-actions{justify-content:stretch}
+ .tenant-payment-actions button{flex:1 1 120px}
+ .portal-modal,.admin-modal,.modal-backdrop{padding:12px}
+ .portal-modal-box,.admin-modal-card,.modal-card{width:100%;max-width:100%;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)}
+ .room-detail-panel{max-height:96dvh}
+ .detail-main-photo{height:clamp(210px,65vw,260px)}
+ .room-detail-content{overflow-wrap:anywhere}
+}
+
+@media(max-width:360px){
+ .site-header{padding-right:12px;padding-left:12px}
+ .brand{gap:7px}
+ .brand-mark{width:44px;height:44px;flex-basis:44px}
+ .brand strong{font-size:20px}
+ .brand small{font-size:8px;letter-spacing:1px}
+ .portal-main{padding-right:10px;padding-left:10px}
+ .portal-card,.portal-modal-box,.admin-modal-card{padding:14px 12px}
+ .portal-stats article{padding:11px}
+ .tenant-panel{padding:14px 12px}
+ .tenant-room h3{font-size:24px}
+ .tenant-payment-dialog{padding:20px 14px}
+ .tenant-payment-summary{gap:7px 8px;padding:12px;font-size:11px}
+ .tenant-payment-summary strong{font-size:17px}
+ .detail-gallery{padding:9px}
+ .room-detail-content{padding:17px 14px 22px}
+ .detail-spec-grid{grid-template-columns:minmax(0,1fr)}
+}
+
+@media(max-width:900px){
+ .site-header{height:70px;padding:0 5%;gap:8px}
+ .site-header .header-actions{display:none!important}
+ .menu-toggle{display:grid;place-items:center;flex:0 0 44px;width:44px;min-height:44px;padding:0;line-height:1}
+ .main-nav{display:none;position:absolute;top:70px;left:0;right:0;max-height:calc(100vh - 70px);overflow-y:auto;overscroll-behavior:contain;padding:12px 6%;box-shadow:var(--shadow);background:var(--paper);flex-direction:column;align-items:stretch;gap:0}
+ .main-nav.open{display:flex}
+ .main-nav a{display:flex;align-items:center;min-height:44px;padding:10px 0}
+ .main-nav a.active:after{bottom:5px;right:auto;width:35px}
+ .main-nav.open .mobile-nav-actions{display:flex;flex-wrap:wrap;gap:8px;padding:9px 0 3px}
+ .main-nav.open .mobile-nav-actions .btn{flex:1 1 120px;min-height:44px;padding:10px 14px}
+ .field input,.field select,.field textarea,.modal-form input,.modal-form select,.modal-form textarea,
+ .portal-form input,.portal-form select,.portal-form textarea,.admin-form input,.admin-form select,.admin-form textarea,
+ .portal-toolbar input,.portal-toolbar select,.analytics-period-control select,
+ .analytics-table-tools input,.analytics-table-tools select{min-height:44px}
+ .btn,.portal-btn,.portal-exit button{min-height:44px}
+ .modal-close,.tenant-payment-close,.detail-close,.gallery-arrow{width:44px;height:44px;min-width:44px;min-height:44px}
+ a.portal-btn.invoice-action{height:auto;min-height:44px}
 }
