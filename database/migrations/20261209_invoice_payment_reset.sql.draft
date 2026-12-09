@@ -1,0 +1,93 @@
+-- DRAFT ONLY - NOT AN EXECUTABLE RESET.
+-- This file intentionally contains comments only and has a .sql.draft suffix.
+-- No statement has been run. Never feed this draft to mysql as a migration.
+--
+-- HARD GATES BEFORE ANY OPERATION:
+--   * Maintenance mode and application/job writes stopped.
+--   * Latest kosans dump restored successfully to a separate verification schema.
+--   * Full private invoice directory backed up; every file has a verified hash.
+--   * Baseline counts, FK/index/trigger definitions, and PDF manifest reviewed.
+--   * Explicit approval to delete the five test-data tables and PDF inventory.
+--
+-- Observed row counts (re-query before execution):
+--   pembayaran=5; invoice=5; invoice_snapshot=4;
+--   invoice_snapshot_correction=0; invoice_pdf_version=4.
+--
+-- Preserve all other tables/data. Do not DROP tables or sequence table.
+-- Keep all foreign keys enabled. Do not use TRUNCATE or FOREIGN_KEY_CHECKS=0.
+-- DML delete order: correction -> PDF version -> snapshot -> invoice -> payment.
+-- Physical PDF deletion is not SQL and occurs only after the database commit,
+-- using a reviewed full-directory manifest from the backed-up private storage.
+--
+-- A. PREFLIGHT (read-only; stop unless every check and backup verification pass)
+-- SELECT COUNT(*) AS pembayaran FROM pembayaran;
+-- SELECT COUNT(*) AS invoice FROM invoice;
+-- SELECT COUNT(*) AS invoice_snapshot FROM invoice_snapshot;
+-- SELECT COUNT(*) AS invoice_snapshot_correction FROM invoice_snapshot_correction;
+-- SELECT COUNT(*) AS invoice_pdf_version FROM invoice_pdf_version;
+-- SELECT sequence_name, last_value FROM kosans_id_sequence ORDER BY sequence_name;
+-- SELECT DISTINCT file_pdf FROM (
+--   SELECT file_pdf FROM invoice WHERE file_pdf IS NOT NULL AND file_pdf <> ''
+--   UNION
+--   SELECT file_pdf FROM invoice_pdf_version WHERE file_pdf IS NOT NULL AND file_pdf <> ''
+-- ) AS pdf_manifest ORDER BY file_pdf;
+--
+-- B. TEMPORARILY REMOVE ONLY DELETE-GUARD TRIGGERS
+-- DDL commits implicitly. Save the original trigger definitions first.
+-- DROP TRIGGER trg_invoice_snapshot_correction_no_delete;
+-- DROP TRIGGER trg_invoice_pdf_version_no_delete;
+-- DROP TRIGGER trg_invoice_snapshot_no_delete;
+-- Keep all three *_no_update triggers and all FKs/indexes intact.
+--
+-- C. DELETE TEST DATA IN ONE DML TRANSACTION
+-- START TRANSACTION;
+-- DELETE FROM invoice_snapshot_correction;
+-- DELETE FROM invoice_pdf_version;
+-- DELETE FROM invoice_snapshot;
+-- DELETE FROM invoice;
+-- DELETE FROM pembayaran;
+--
+-- Gate: inspect that all following counts are zero before resetting counters.
+-- SELECT
+--   (SELECT COUNT(*) FROM invoice_snapshot_correction) AS corrections_left,
+--   (SELECT COUNT(*) FROM invoice_pdf_version) AS pdf_versions_left,
+--   (SELECT COUNT(*) FROM invoice_snapshot) AS snapshots_left,
+--   (SELECT COUNT(*) FROM invoice) AS invoices_left,
+--   (SELECT COUNT(*) FROM pembayaran) AS payments_left;
+-- If any count is nonzero or any DELETE failed: ROLLBACK; recreate the three
+-- no-delete triggers; remain in maintenance mode and investigate.
+--
+-- D. RESET COUNTERS ONLY AFTER THE ZERO-ROW GATE PASSES
+-- Existing "invoice" sequence emits kode_invoice INC, not id_invoice INV.
+-- Keep that format distinct: tagihan -> TAG, invoice -> INC,
+-- invoice_pk -> internal INV, invoice_no_YYYYMM -> monthly KOS.
+-- INSERT INTO kosans_id_sequence (sequence_name, last_value)
+-- VALUES ('tagihan', 0), ('invoice', 0), ('invoice_pk', 0)
+-- ON DUPLICATE KEY UPDATE last_value = VALUES(last_value);
+-- Reset any existing monthly namespaces without deleting their sequence rows.
+-- UPDATE kosans_id_sequence
+-- SET last_value = 0
+-- WHERE sequence_name REGEXP '^invoice_no_[0-9]{6}$';
+-- COMMIT;
+--
+-- E. RESTORE THE EXACT ORIGINAL DELETE-GUARD TRIGGERS
+-- Create immediately after COMMIT; do not resume writes until verified.
+-- CREATE TRIGGER trg_invoice_snapshot_no_delete
+-- BEFORE DELETE ON invoice_snapshot
+-- FOR EACH ROW
+-- SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Snapshot invoice tidak dapat dihapus.';
+-- CREATE TRIGGER trg_invoice_snapshot_correction_no_delete
+-- BEFORE DELETE ON invoice_snapshot_correction
+-- FOR EACH ROW
+-- SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Riwayat koreksi snapshot tidak dapat dihapus.';
+-- CREATE TRIGGER trg_invoice_pdf_version_no_delete
+-- BEFORE DELETE ON invoice_pdf_version
+-- FOR EACH ROW
+-- SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Riwayat versi PDF tidak dapat dihapus.';
+--
+-- F. POSTFLIGHT (read-only)
+-- Verify all five target tables are empty; preserved-table counts and IDs equal
+-- baseline; all original FKs/indexes and all six snapshot/history triggers exist;
+-- sequences are zero; room/type IDs and every unrelated row are unchanged.
+-- Only after DB and PDF backup verification plus a reviewed manifest may the
+-- invoice private directory be cleaned. This draft contains no file-delete command.

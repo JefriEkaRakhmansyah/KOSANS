@@ -1,0 +1,31 @@
+-- DRAFT ONLY - BACKUP-BASED RECOVERY CHECKLIST, NOT AN EXECUTABLE ROLLBACK.
+-- This file intentionally contains comments only and has a .sql.draft suffix.
+-- DELETE after COMMIT cannot be reversed by an inverse SQL statement.
+--
+-- Preconditions:
+--   * Stop all writes and enter maintenance mode.
+--   * Identify the exact, checksum-verified pre-reset database and PDF backups.
+--   * Do not restore directly over the active schema before restoring to an
+--     isolated recovery schema and validating it.
+--
+-- Example operator commands (placeholders; do not run from this draft):
+--   mysql kosans_reset_recovery < C:\xampp\backup\kosans\kosans_pre_invoice_payment_reset_YYYYMMDD.sql
+--   Get-FileHash C:\xampp\backup\kosans\kosans_pre_invoice_payment_reset_YYYYMMDD.sql -Algorithm SHA256
+--
+-- Recovery sequence:
+--   1. Restore the complete database dump into a new isolated schema.
+--   2. Compare table counts, preserved IDs/data, FKs, indexes, triggers, and
+--      kosans_id_sequence values against the pre-reset manifest.
+--   3. Verify invoice PDF backup files and SHA-256 values before restoring any
+--      file to private storage.
+--   4. If there have been NO post-reset writes and full rollback is approved,
+--      restore the complete verified database under maintenance, then restore
+--      the verified PDF files and run the complete integrity checks.
+--   5. If post-reset writes exist, DO NOT overwrite the active database or
+--      merge old TAG/INV records automatically. Keep the recovered schema
+--      isolated and request a separately approved selective reconciliation.
+--   6. Do not open the site unless all FKs/triggers are present and all
+--      database/file manifests match.
+--
+-- No CREATE/DROP/INSERT/UPDATE/DELETE/ALTER/TRUNCATE statement is provided:
+-- recovery source of truth is the verified backup, not fabricated SQL.

@@ -1,5 +1,6 @@
 # Konfigurasi database lokal
 api/config.php
+vendor/
 
 # File sistem
 .DS_Store

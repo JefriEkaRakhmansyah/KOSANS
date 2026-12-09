@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/admin_support.php';
+require_once __DIR__ . '/invoice_service.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
@@ -13,7 +14,47 @@ if ($method === 'GET' && $action === 'init') {
 
         $residents = $pdo->query("SELECT c.id_customer AS id, c.nama AS name, c.email, c.username, COALESCE(k.no_kamar, '-') AS room, c.no_telepon AS phone, c.status_akun AS status, c.foto_ktp, c.file_perjanjian FROM customer c LEFT JOIN detail_sewa ds ON c.id_customer = ds.id_customer AND ds.status = 'Aktif' LEFT JOIN kamar k ON ds.id_kamar = k.id_kamar ORDER BY c.nama ASC")->fetchAll();
 
-        $bills = $pdo->query("SELECT p.id_pembayaran AS id, c.nama AS name, k.no_kamar AS room, c.no_telepon AS phone, p.periode AS period, p.nominal AS amount, p.jatuh_tempo AS due, p.status, p.catatan AS note FROM pembayaran p JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa JOIN customer c ON ds.id_customer = c.id_customer JOIN kamar k ON ds.id_kamar = k.id_kamar ORDER BY p.created_at DESC")->fetchAll();
+        $bills = $pdo->query("
+            SELECT
+                p.id_pembayaran AS id,
+                p.kode_tagihan AS display_id,
+                c.nama AS name,
+                k.no_kamar AS room,
+                c.no_telepon AS phone,
+                p.periode AS period,
+                p.nominal AS amount,
+                p.jatuh_tempo AS due,
+                p.status,
+                p.catatan AS note,
+                p.metode_pembayaran AS method,
+                p.tanggal_bayar AS reported_at,
+                p.tanggal_konfirmasi AS confirmed_at,
+                a.nama AS confirmed_by,
+                i.id_invoice AS invoice_id,
+                i.kode_invoice AS display_invoice_id,
+                i.nomor_invoice AS invoice_number,
+                i.status_penerbitan AS invoice_status,
+                i.file_pdf AS invoice_file_pdf,
+                s.status_verifikasi AS invoice_snapshot_status
+            FROM pembayaran p
+            JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
+            JOIN customer c ON ds.id_customer = c.id_customer
+            JOIN kamar k ON ds.id_kamar = k.id_kamar
+            LEFT JOIN admin a ON p.id_admin_konfirmasi = a.id_admin
+            LEFT JOIN invoice i ON i.id_pembayaran = p.id_pembayaran
+            LEFT JOIN invoice_snapshot s ON s.id_invoice = i.id_invoice
+            ORDER BY p.created_at DESC
+        ")->fetchAll();
+        foreach ($bills as &$bill) {
+            $path = isset($bill['invoice_id']) ? invoice_private_file($bill['invoice_file_pdf']) : false;
+            $bill['invoice_file_available'] = invoice_pdf_reference_is_valid(
+                $pdo,
+                $bill['invoice_id'] ?? null,
+                $bill['invoice_file_pdf'] ?? null,
+                $path
+            );
+        }
+        unset($bill);
 
         $reservations = $pdo->query("SELECT r.id_reservasi AS id, c.nama AS name, r.jenis_pengajuan AS type, r.tanggal_mulai AS date, r.durasi_keterangan AS duration, r.catatan AS note, r.status FROM reservasi r JOIN customer c ON r.id_customer = c.id_customer ORDER BY r.created_at DESC")->fetchAll();
 
@@ -133,8 +174,8 @@ try {
             $createdFiles[] = $agreement['private_path'];
         }
 
-        $idCustomer = 'KS-' . bin2hex(random_bytes(16));
-        $idLease = 'SW-' . bin2hex(random_bytes(16));
+        $idCustomer = kosans_allocate_id($pdo, 'customer');
+        $idLease = kosans_allocate_id($pdo, 'detail_sewa');
         $customerInsert = $pdo->prepare("INSERT INTO customer (id_customer, nama, email, no_telepon, username, password, foto_ktp, file_perjanjian, status_akun) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Aktif')");
         $customerInsert->execute([
             $idCustomer,
@@ -265,32 +306,94 @@ try {
                 admin_error(409, "Penghuni belum memiliki kontrak sewa aktif.");
             }
 
-            $idPayment = 'INV-' . bin2hex(random_bytes(16));
-            $insert = $pdo->prepare("INSERT INTO pembayaran (id_pembayaran, id_sewa, periode, nominal, jatuh_tempo, status, catatan) VALUES (?, ?, ?, ?, ?, 'Menunggu', ?)");
-            $insert->execute([$idPayment, $lease['id_sewa'], $period, $amount, $due, $note]);
+            $idPayment = kosans_allocate_id($pdo, 'tagihan');
+            $displayId = $idPayment;
+            $insert = $pdo->prepare("INSERT INTO pembayaran (id_pembayaran, kode_tagihan, id_sewa, periode, nominal, jatuh_tempo, status, catatan) VALUES (?, ?, ?, ?, ?, ?, 'Menunggu', ?)");
+            $insert->execute([$idPayment, $displayId, $lease['id_sewa'], $period, $amount, $due, $note]);
             $pdo->commit();
-            admin_json(201, ["success" => true]);
+            admin_json(201, ["success" => true, "displayId" => $displayId]);
 
-        case 'toggle_bill':
+        case 'confirm_payment':
             $id = admin_id($data['id'] ?? null, 'ID pembayaran');
-            $pdo->beginTransaction();
-            $paymentQuery = $pdo->prepare("SELECT status FROM pembayaran WHERE id_pembayaran = ? FOR UPDATE");
-            $paymentQuery->execute([$id]);
-            $currentStatus = $paymentQuery->fetchColumn();
-            if ($currentStatus === false) {
-                $pdo->rollBack();
-                admin_error(404, "Tagihan tidak ditemukan.");
+            $method = admin_required_text($data['method'] ?? null, 'Metode pembayaran', 20);
+            if (!in_array($method, ['QRIS', 'Offline'], true)) {
+                admin_error(400, "Metode pembayaran tidak valid.");
             }
-            if (!in_array($currentStatus, ['Menunggu', 'Menunggu verifikasi admin', 'Lunas'], true)) {
-                throw new RuntimeException('Status pembayaran di database tidak dikenal.');
+            $adminId = admin_id($_SESSION['user_id'] ?? null, 'ID admin');
+            try {
+                $result = admin_confirm_payment_and_issue_invoice($pdo, $id, $adminId, $method);
+            } catch (KosansInvoiceActionException $exception) {
+                admin_error($exception->httpStatus, $exception->getMessage());
+            }
+            admin_json(200, array_merge(["success" => true], $result));
+
+        case 'reject_payment':
+            $id = admin_id($data['id'] ?? null, 'ID pembayaran');
+            $reason = admin_required_text($data['reason'] ?? null, 'Alasan penolakan', 1000);
+            $pdo->beginTransaction();
+            $paymentQuery = $pdo->prepare("SELECT status, catatan FROM pembayaran WHERE id_pembayaran = ? FOR UPDATE");
+            $paymentQuery->execute([$id]);
+            $payment = $paymentQuery->fetch();
+            if (!$payment) {
+                $pdo->rollBack();
+                admin_error(404, "Pembayaran tidak ditemukan.");
+            }
+            if ($payment['status'] === 'Lunas') {
+                $pdo->rollBack();
+                admin_error(409, "Pembayaran Lunas tidak dapat ditolak.");
+            }
+            if ($payment['status'] === 'Ditolak') {
+                $pdo->rollBack();
+                admin_error(409, "Pembayaran sudah ditolak.");
+            }
+            if (!in_array($payment['status'], ['Menunggu', 'Menunggu verifikasi admin'], true)) {
+                $pdo->rollBack();
+                admin_error(409, "Status pembayaran tidak dapat ditolak.");
             }
 
-            $newStatus = $currentStatus === 'Lunas' ? 'Menunggu' : 'Lunas';
-            $paidAt = $newStatus === 'Lunas' ? date('Y-m-d H:i:s') : null;
-            $update = $pdo->prepare("UPDATE pembayaran SET status = ?, tanggal_bayar = ? WHERE id_pembayaran = ?");
-            $update->execute([$newStatus, $paidAt, $id]);
+            $existingNote = trim((string) ($payment['catatan'] ?? ''));
+            $rejectionNote = "Alasan penolakan admin: " . $reason;
+            $combinedNote = $existingNote === ''
+                ? $rejectionNote
+                : $existingNote . "\n" . $rejectionNote;
+            $update = $pdo->prepare("UPDATE pembayaran SET status = 'Ditolak', catatan = ? WHERE id_pembayaran = ?");
+            $update->execute([$combinedNote, $id]);
             $pdo->commit();
-            admin_json(200, ["success" => true]);
+            admin_json(200, ["success" => true, "message" => "Pembayaran ditolak; alasan tersedia untuk penghuni."]);
+
+        case 'retry_invoice':
+            $id = admin_id($data['id'] ?? null, 'ID pembayaran');
+            $method = $data['method'] ?? null;
+            if ($method !== null && !in_array($method, ['QRIS', 'Offline'], true)) {
+                admin_error(400, "Metode pembayaran tidak valid.");
+            }
+            try {
+                $adminId = admin_id($_SESSION['user_id'] ?? null, 'ID admin');
+                $result = admin_retry_invoice($pdo, $id, $method, $adminId);
+            } catch (KosansInvoiceActionException $exception) {
+                admin_error($exception->httpStatus, $exception->getMessage());
+            }
+            admin_json(200, array_merge(["success" => true], $result));
+
+        case 'correct_invoice_snapshot':
+            $id = admin_id($data['id'] ?? null, 'ID invoice');
+            $changesValue = $data['changes'] ?? null;
+            $changes = is_object($changesValue)
+                ? (array) $changesValue
+                : (is_array($changesValue) ? $changesValue : []);
+            $reason = admin_required_text($data['reason'] ?? null, 'Alasan koreksi', 2000);
+            $evidence = admin_required_text($data['evidence'] ?? null, 'Sumber bukti', 1000);
+            $adminId = admin_id($_SESSION['user_id'] ?? null, 'ID admin');
+            try {
+                $result = invoice_record_snapshot_correction($pdo, $id, $changes, $reason, $evidence, $adminId);
+            } catch (KosansInvoiceActionException $exception) {
+                admin_error($exception->httpStatus, $exception->getMessage());
+            }
+            admin_json(201, [
+                "success" => true,
+                "revision" => $result['revision'],
+                "message" => "Koreksi snapshot dicatat tanpa mengubah snapshot asli atau riwayat pembayaran."
+            ]);
 
         case 'update_reservation':
             $id = admin_id($data['id'] ?? null, 'ID reservasi');
@@ -298,13 +401,33 @@ try {
             if (!in_array($status, ['Menunggu', 'Disetujui', 'Ditolak'], true)) {
                 admin_error(400, "Status reservasi tidak valid.");
             }
+            if ($status === 'Menunggu') {
+                admin_json(409, [
+                    "success" => false,
+                    "code" => "invalid_transition",
+                    "message" => "Transisi status reservasi tidak diizinkan."
+                ]);
+            }
+
+            $update = $pdo->prepare("UPDATE reservasi SET status = ? WHERE id_reservasi = ? AND status = 'Menunggu'");
+            $update->execute([$status, $id]);
+            if ($update->rowCount() === 1) {
+                admin_json(200, [
+                    "success" => true,
+                    "message" => "Status reservasi berhasil diperbarui."
+                ]);
+            }
+
             $exists = $pdo->prepare("SELECT 1 FROM reservasi WHERE id_reservasi = ? LIMIT 1");
             $exists->execute([$id]);
             if (!$exists->fetchColumn()) {
                 admin_error(404, "Reservasi tidak ditemukan.");
             }
-            $pdo->prepare("UPDATE reservasi SET status = ? WHERE id_reservasi = ?")->execute([$status, $id]);
-            admin_json(200, ["success" => true]);
+            admin_json(409, [
+                "success" => false,
+                "code" => "status_conflict",
+                "message" => "Status reservasi sudah berubah. Data terbaru perlu dimuat ulang."
+            ]);
 
         case 'del_reservation':
             $id = admin_id($data['id'] ?? null, 'ID reservasi');
@@ -321,13 +444,34 @@ try {
             if (!in_array($status, ['Belum ditangani', 'Diproses', 'Selesai'], true)) {
                 admin_error(400, "Status keluhan tidak valid.");
             }
+            if ($status === 'Belum ditangani') {
+                admin_json(409, [
+                    "success" => false,
+                    "code" => "invalid_transition",
+                    "message" => "Transisi status keluhan tidak diizinkan."
+                ]);
+            }
+
+            $expectedStatus = $status === 'Diproses' ? 'Belum ditangani' : 'Diproses';
+            $update = $pdo->prepare("UPDATE keluhan SET status = ? WHERE id_keluhan = ? AND status = ?");
+            $update->execute([$status, $id, $expectedStatus]);
+            if ($update->rowCount() === 1) {
+                admin_json(200, [
+                    "success" => true,
+                    "message" => "Status keluhan berhasil diperbarui."
+                ]);
+            }
+
             $exists = $pdo->prepare("SELECT 1 FROM keluhan WHERE id_keluhan = ? LIMIT 1");
             $exists->execute([$id]);
             if (!$exists->fetchColumn()) {
                 admin_error(404, "Keluhan tidak ditemukan.");
             }
-            $pdo->prepare("UPDATE keluhan SET status = ? WHERE id_keluhan = ?")->execute([$status, $id]);
-            admin_json(200, ["success" => true]);
+            admin_json(409, [
+                "success" => false,
+                "code" => "status_conflict",
+                "message" => "Status keluhan sudah berubah. Data terbaru perlu dimuat ulang."
+            ]);
 
         case 'del_repair':
             $id = admin_id($data['id'] ?? null, 'ID keluhan');
@@ -342,7 +486,7 @@ try {
             $title = admin_required_text($data['title'] ?? null, 'Judul', 150);
             $date = admin_date($data['date'] ?? null, 'Tanggal');
             $body = admin_required_text($data['body'] ?? null, 'Isi pengumuman', 60000);
-            $idAnnouncement = 'ANN-' . bin2hex(random_bytes(16));
+            $idAnnouncement = kosans_allocate_id($pdo, 'pengumuman');
             $insert = $pdo->prepare("INSERT INTO pengumuman (id_pengumuman, judul, tanggal, isi) VALUES (?, ?, ?, ?)");
             $insert->execute([$idAnnouncement, $title, $date, $body]);
             admin_json(201, ["success" => true]);

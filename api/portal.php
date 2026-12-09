@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/invoice_service.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
@@ -48,14 +49,42 @@ if ($method === 'GET' && $action === 'init') {
 
     // Ambil tagihan (pembayaran) milik penghuni ini
     $stmtBills = $pdo->prepare("
-        SELECT p.id_pembayaran AS id, p.periode AS period, p.nominal AS amount, p.jatuh_tempo AS due, p.status, p.catatan AS note
+        SELECT
+            p.id_pembayaran AS id,
+            p.kode_tagihan AS display_id,
+            p.periode AS period,
+            p.nominal AS amount,
+            p.jatuh_tempo AS due,
+            p.status,
+            p.catatan AS note,
+            p.metode_pembayaran AS method,
+            p.tanggal_bayar AS reported_at,
+            p.tanggal_konfirmasi AS confirmed_at,
+            k.no_kamar AS room,
+            i.id_invoice AS invoice_id,
+            i.kode_invoice AS display_invoice_id,
+            i.nomor_invoice AS invoice_number,
+            i.status_penerbitan AS invoice_status,
+            i.file_pdf AS invoice_file_pdf
         FROM pembayaran p
         JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
+        JOIN kamar k ON ds.id_kamar = k.id_kamar
+        LEFT JOIN invoice i ON i.id_pembayaran = p.id_pembayaran
         WHERE ds.id_customer = ?
         ORDER BY p.created_at DESC
     ");
     $stmtBills->execute([$idCust]);
     $bills = $stmtBills->fetchAll();
+    foreach ($bills as &$bill) {
+        $path = isset($bill['invoice_id']) ? invoice_private_file($bill['invoice_file_pdf']) : false;
+        $bill['invoice_file_available'] = invoice_pdf_reference_is_valid(
+            $pdo,
+            $bill['invoice_id'] ?? null,
+            $bill['invoice_file_pdf'] ?? null,
+            $path
+        );
+    }
+    unset($bill);
 
     // Ambil riwayat reservasi milik penghuni ini
     $stmtRes = $pdo->prepare("
@@ -99,36 +128,134 @@ if ($method === 'GET' && $action === 'init') {
 if ($method === 'POST') {
     $d = json_decode(file_get_contents("php://input"), true) ?? [];
 
-    // Konfirmasi Pembayaran QRIS ("Saya Sudah Bayar")
-    if ($action === 'pay_bill') {
-        $ownerCheck = $pdo->prepare("
-            SELECT 1
-            FROM pembayaran p
-            JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
-            WHERE p.id_pembayaran = ? AND ds.id_customer = ?
-            LIMIT 1
-        ");
-        $ownerCheck->execute([$d['id'] ?? '', $idCust]);
-        if (!$ownerCheck->fetchColumn()) {
-            http_response_code(404);
-            echo json_encode(["success" => false, "message" => "Tagihan tidak ditemukan."]);
+    if ($action === 'set_payment_method') {
+        $paymentId = $d['id'] ?? null;
+        $paymentMethod = $d['method'] ?? null;
+        if (!is_string($paymentId) || !preg_match('/^[A-Za-z0-9_-]{1,50}$/', $paymentId)) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "ID tagihan tidak valid."]);
+            exit;
+        }
+        if (!in_array($paymentMethod, ['QRIS', 'Offline'], true)) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Metode pembayaran tidak valid."]);
             exit;
         }
 
-        $stmt = $pdo->prepare("
-            UPDATE pembayaran p
-            JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
-            SET p.status = 'Menunggu verifikasi admin', p.tanggal_bayar = NOW()
-            WHERE p.id_pembayaran = ? AND ds.id_customer = ?
-        ");
-        $stmt->execute([$d['id'] ?? '', $idCust]);
-        echo json_encode(["success" => true]);
+        try {
+            $pdo->beginTransaction();
+            $paymentQuery = $pdo->prepare("
+                SELECT p.status
+                FROM pembayaran p
+                JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
+                WHERE p.id_pembayaran = ? AND ds.id_customer = ?
+                FOR UPDATE
+            ");
+            $paymentQuery->execute([$paymentId, $idCust]);
+            $paymentStatus = $paymentQuery->fetchColumn();
+            if ($paymentStatus === false) {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(["success" => false, "message" => "Tagihan tidak ditemukan."]);
+                exit;
+            }
+            if ($paymentStatus !== 'Menunggu') {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(["success" => false, "message" => "Metode pembayaran tidak dapat diubah setelah pembayaran dilaporkan."]);
+                exit;
+            }
+
+            $update = $pdo->prepare("UPDATE pembayaran SET metode_pembayaran = ? WHERE id_pembayaran = ?");
+            $update->execute([$paymentMethod, $paymentId]);
+            $pdo->commit();
+            echo json_encode(["success" => true, "method" => $paymentMethod]);
+        } catch (Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log(sprintf(
+                'KOSANS portal set_payment_method failed type=%s message=%s',
+                get_class($exception),
+                $exception->getMessage()
+            ));
+            http_response_code(500);
+            echo json_encode(["success" => false, "message" => "Metode pembayaran tidak dapat disimpan."]);
+        }
+        exit;
+    }
+
+    // Idempotently report that the resident has paid; only an admin can mark it paid.
+    if ($action === 'pay_bill') {
+        $paymentId = $d['id'] ?? null;
+        if (!is_string($paymentId) || !preg_match('/^[A-Za-z0-9_-]{1,50}$/', $paymentId)) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "ID tagihan tidak valid."]);
+            exit;
+        }
+
+        try {
+            $pdo->beginTransaction();
+            $paymentQuery = $pdo->prepare("
+                SELECT p.status, p.metode_pembayaran
+                FROM pembayaran p
+                JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
+                WHERE p.id_pembayaran = ? AND ds.id_customer = ?
+                FOR UPDATE
+            ");
+            $paymentQuery->execute([$paymentId, $idCust]);
+            $payment = $paymentQuery->fetch();
+            if (!$payment) {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(["success" => false, "message" => "Tagihan tidak ditemukan."]);
+                exit;
+            }
+            if ($payment['status'] !== 'Menunggu') {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(["success" => false, "message" => "Tagihan ini sudah dilaporkan atau tidak dapat dilaporkan lagi."]);
+                exit;
+            }
+            if (!in_array($payment['metode_pembayaran'], ['QRIS', 'Offline'], true)) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(["success" => false, "message" => "Pilih metode pembayaran terlebih dahulu."]);
+                exit;
+            }
+
+            $stmt = $pdo->prepare("
+                UPDATE pembayaran
+                SET status = 'Menunggu verifikasi admin', tanggal_bayar = NOW()
+                WHERE id_pembayaran = ? AND status = 'Menunggu'
+            ");
+            $stmt->execute([$paymentId]);
+            if ($stmt->rowCount() !== 1) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(["success" => false, "message" => "Laporan pembayaran sudah diproses. Muat ulang halaman."]);
+                exit;
+            }
+            $pdo->commit();
+            echo json_encode(["success" => true]);
+        } catch (Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log(sprintf(
+                'KOSANS portal pay_bill failed type=%s message=%s',
+                get_class($exception),
+                $exception->getMessage()
+            ));
+            http_response_code(500);
+            echo json_encode(["success" => false, "message" => "Laporan pembayaran tidak dapat disimpan."]);
+        }
         exit;
     }
 
     // Ajukan Reservasi / Perpanjangan Sewa
     if ($action === 'add_reservation') {
-        $idRes = 'RSV-' . bin2hex(random_bytes(16));
+        $idRes = kosans_allocate_id($pdo, 'reservasi');
         $stmt = $pdo->prepare("INSERT INTO reservasi (id_reservasi, id_customer, jenis_pengajuan, tanggal_mulai, durasi_keterangan, catatan, status) VALUES (?, ?, ?, ?, ?, ?, 'Menunggu')");
         $stmt->execute([
             $idRes,
@@ -159,7 +286,7 @@ if ($method === 'POST') {
         }
 
         try {
-            $idKel = 'KLH-' . bin2hex(random_bytes(16));
+            $idKel = kosans_allocate_id($pdo, 'keluhan');
             $stmt = $pdo->prepare("INSERT INTO keluhan (id_keluhan, id_customer, lokasi, deskripsi, status) VALUES (?, ?, ?, ?, 'Belum ditangani')");
             $stmt->execute([
                 $idKel,

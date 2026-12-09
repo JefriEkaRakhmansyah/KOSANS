@@ -82,3 +82,21 @@ REVISI 15 - AREA QR CODE PEMBAYARAN PENGHUNI:
 - Modal menampilkan periode, nominal, jatuh tempo, dan area khusus QRIS.
 - QRIS saat ini berupa placeholder, bukan kode pembayaran yang dapat dipindai. QRIS resmi perlu diberikan/dihubungkan oleh pengelola atau payment gateway.
 - Tombol "Saya Sudah Bayar" hanya mengubah status menjadi "Menunggu verifikasi admin", bukan memproses transaksi sungguhan.
+
+
+REVISI 16 - PEMBUATAN INVOICE ADMIN:
+- Admin dapat membuat invoice untuk penghuni aktif dengan mengisi periode, total tagihan, dan tenggat waktu; catatan bersifat opsional.
+- Invoice baru tercatat dengan status "Menunggu" dan muncul di daftar Pembayaran & Invoice.
+
+REVISI 17 - TOMBOL PDF DAN KODE TAGIHAN/INVOICE:
+- Tombol Buka PDF dan Unduh PDF pada dashboard admin dan penghuni memakai ukuran, ikon, alignment, serta jarak yang konsisten dan responsif.
+- Dashboard menampilkan kode tagihan berurutan TAG001 dan kode invoice berurutan INC001; primary key internal, relasi pembayaran-invoice, nomor invoice lama, dan file PDF tetap dipertahankan.
+- Sebelum memakai versi aplikasi ini, tinjau dan jalankan satu kali database/migrations/20261207_sequential_display_codes.sql pada maintenance window setelah backup. Migrasi tersebut belum dijalankan oleh perubahan ini.
+- Alokasi kode baru memakai tabel sequence InnoDB dengan update atomik agar aman untuk permintaan bersamaan.
+
+REVISI 18 - SNAPSHOT HISTORIS DAN REGENERASI PDF INVOICE:
+- Snapshot invoice dibuat sekali bersama invoice baru dan tidak ditimpa saat retry. Regenerasi memakai snapshot terverifikasi; snapshot yang belum lengkap harus dikoreksi melalui riwayat koreksi admin append-only.
+- PDF disimpan sebagai versi permanen. Admin dan penghuni membuka file yang sama melalui endpoint privat; regenerasi hanya dilakukan untuk file hilang atau tidak valid.
+- Tinjau berurutan database/migrations/20261208_invoice_snapshot.sql dan database/migrations/20261209_invoice_snapshot_history.sql sebelum deployment. Migrasi tersebut hanya disiapkan dan belum dijalankan pada database utama.
+- scripts/backfill_invoice_snapshots.php berjalan dry-run secara default. Tinjau sumber dan perbedaan nilai, lalu gunakan --apply --approved-plan=<SHA-256-dari-dry-run> hanya setelah persetujuan eksplisit dan migrasi tersedia. Apply ke database kosans juga memerlukan --confirm-production=kosans.
+- Jangan menghapus PDF lama. scripts/reconcile_invoice_files.php hanya melaporkan file dan referensi; tidak menjalankan penghapusan.

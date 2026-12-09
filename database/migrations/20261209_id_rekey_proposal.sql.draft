@@ -1,0 +1,118 @@
+-- DRAFT ONLY - NOT AN EXECUTABLE MIGRATION.
+-- File intentionally uses the .sql.draft suffix and is not included by *.sql runners.
+-- No statement in this file has been run.
+-- HARD STOP: payment PK rekey is not ready for rehearsal until a policy is approved
+-- for invoice_snapshot.id_pembayaran and historical PDFs. Existing snapshots keep
+-- old payment IDs; invoice_service rejects regeneration if that value differs
+-- from invoice.id_pembayaran, while existing PDFs display the historical ID.
+-- Do not remove this hold by rewriting snapshots or PDFs without explicit approval.
+-- Preconditions: approved snapshot-compatibility policy;
+-- fresh, verified database copy; maintenance mode; tested rollback.
+--
+-- Proposed policy:
+--   * Map each pembayaran.id_pembayaran to the same row's existing kode_tagihan.
+--   * Preserve the kode_tagihan column and values as compatibility aliases.
+--   * Keep invoice.kode_invoice, historical nomor_invoice, file_pdf, snapshots and PDF bytes.
+--   * Rekey invoice.id_invoice to INVnnn and map its snapshot/version/correction references.
+--   * Never update id_kamar, id_jenis_kos, detail_sewa.id_kamar or kamar.id_jenis_kos.
+--
+-- 0. PRE-FLIGHT (run only after approval, on a fresh isolated copy first)
+-- Confirm MariaDB version, table engines, row counts, columns, indexes, FK rules,
+-- triggers, current ID values, sequence values, and no existing migration marker.
+-- Abort if any source row lacks exactly one mapping or any new ID is duplicated.
+-- For payments, verify all kode_tagihan values are unique, canonical TAG codes,
+-- and map each old PK to the TAG code on that same row. Do not assign TAGs by
+-- old payment-ID order: that would collide with aliases belonging to other rows.
+--
+-- 1. AUDIT MAPPING (retain through rollback window; no FK to source tables)
+-- CREATE TABLE kosans_id_migration_map (
+--   migration_key VARCHAR(32) NOT NULL,
+--   entity VARCHAR(32) NOT NULL,
+--   old_id VARCHAR(50) NOT NULL,
+--   temporary_id VARCHAR(50) NOT NULL,
+--   new_id VARCHAR(50) NOT NULL,
+--   mapped_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+--   PRIMARY KEY (migration_key, entity, old_id),
+--   UNIQUE KEY uq_migration_new_id (migration_key, entity, new_id),
+--   UNIQUE KEY uq_migration_temporary_id (migration_key, entity, temporary_id)
+-- ) ENGINE=InnoDB;
+--
+-- Generate legacy mappings with ROW_NUMBER() OVER (ORDER BY BINARY old_id).
+-- Retain already-canonical IDs and assign legacy IDs after the largest canonical
+-- suffix. Use at least 3 digits; do not truncate suffixes above 999.
+-- Use migration_key='id_rekey_20261209'. The complete mapping observed on 2026-12-09 is in
+-- 20261209_id_rekey_design.md and must be regenerated/compared on the fresh copy.
+--
+-- Temporary IDs must be deterministic and unique per entity, for example:
+-- CONCAT('TMP-', LEFT(SHA2(CONCAT(entity, ':', old_id), 256), 32)).
+--
+-- 2. TEMPORARILY REMOVE ONLY AFFECTED FOREIGN KEYS
+-- ALTER TABLE detail_sewa DROP FOREIGN KEY detail_sewa_ibfk_2;
+-- ALTER TABLE reservasi DROP FOREIGN KEY fk_reservasi_customer;
+-- ALTER TABLE keluhan DROP FOREIGN KEY fk_keluhan_customer;
+-- ALTER TABLE pembayaran DROP FOREIGN KEY fk_pembayaran_sewa;
+-- ALTER TABLE pembayaran DROP FOREIGN KEY fk_pembayaran_admin_konfirmasi;
+-- ALTER TABLE invoice DROP FOREIGN KEY fk_invoice_pembayaran;
+-- ALTER TABLE invoice_snapshot DROP FOREIGN KEY fk_invoice_snapshot_invoice;
+-- ALTER TABLE invoice_snapshot_correction DROP FOREIGN KEY fk_invoice_snapshot_correction_snapshot;
+-- ALTER TABLE invoice_snapshot_correction DROP FOREIGN KEY fk_invoice_snapshot_correction_admin;
+-- ALTER TABLE invoice_pdf_version DROP FOREIGN KEY fk_invoice_pdf_version_invoice;
+-- ALTER TABLE invoice_pdf_version DROP FOREIGN KEY fk_invoice_pdf_version_admin;
+--
+-- Do not drop detail_sewa_ibfk_1 or kamar_ibfk_1: they protect room/type IDs,
+-- which are explicitly excluded from this migration.
+-- invoice.id_pembayaran must be remapped explicitly while its FK is dropped.
+--
+-- 3. HISTORY TRIGGERS
+-- Temporarily drop only:
+--   trg_invoice_snapshot_no_update
+--   trg_invoice_snapshot_correction_no_update
+--   trg_invoice_pdf_version_no_update
+-- Keep all *_no_delete triggers active. Recreate the exact original UPDATE
+-- triggers from the applied migrations immediately after the key remap.
+--
+-- 4. TWO-PHASE KEY REMAP; NEVER DISABLE FOREIGN_KEY_CHECKS
+-- First set each mapped primary key to temporary_id:
+--   admin.id_admin; customer.id_customer; detail_sewa.id_sewa;
+--   reservasi.id_reservasi; keluhan.id_keluhan; pembayaran.id_pembayaran;
+--   invoice.id_invoice;
+--   pesan_kontak.id_pesan; pengumuman.id_pengumuman.
+-- invoice_snapshot.id_invoice is both PK and FK; remap it through the invoice
+-- child-reference mapping below.
+-- Then set child references from old_id to temporary_id:
+--   detail_sewa.id_customer -> customer
+--   reservasi.id_customer -> customer
+--   keluhan.id_customer -> customer
+--   pembayaran.id_sewa -> detail_sewa
+--   pembayaran.id_admin_konfirmasi -> admin
+--   invoice.id_pembayaran -> pembayaran
+--   invoice_snapshot.id_invoice -> invoice
+--   invoice_snapshot_correction.id_invoice -> invoice
+--   invoice_snapshot_correction.id_admin -> admin
+--   invoice_pdf_version.id_invoice -> invoice
+--   invoice_pdf_version.id_admin -> admin
+-- Do not update invoice_snapshot.id_pembayaran until the approved compatibility
+-- policy is implemented and tested; this is a hard stop for the payment rekey.
+-- Then set mapped PKs temporary_id -> new_id and child references
+-- temporary_id -> new_id. Use explicit UPDATE ... JOIN mapping statements per
+-- table. Keep kode_tagihan unchanged and equal to the new payment PK.
+--
+-- 5. RESTORE FOREIGN KEYS WITH THEIR EXACT ORIGINAL RULES
+-- Recreate every dropped FK using ON UPDATE and ON DELETE values documented in
+-- 20261209_id_rekey_design.md. Do not proceed if any ALTER fails.
+--
+-- 6. RESTORE TRIGGERS AND SEED SEQUENCES
+-- Recreate the three UPDATE guards with their original definitions.
+-- Advance sequence_name='tagihan' to at least the maximum TAG suffix across
+-- mapped payment IDs and existing aliases. Keep sequence_name='invoice' for INC.
+-- The future payment generator must allocate once atomically from 'tagihan' and
+-- write that same value to id_pembayaran and kode_tagihan.
+-- Add/advance separate counters for admin, customer, detail_sewa, reservasi,
+-- keluhan, invoice_pk, pesan_kontak and pengumuman to at least MAX(new suffix).
+-- Future monthly invoice numbers require a separate invoice_no_YYYYMM sequence.
+--
+-- 7. POST-FLIGHT
+-- Compare row counts, unique keys, all FK orphans, protected room/type IDs,
+-- invoice payment links, snapshot/version references, statuses, code/number
+-- columns, PDF pointers and SHA-256 values with the pre-migration baseline.
+-- Do not issue, regenerate, rename, copy or delete any PDF during this migration.

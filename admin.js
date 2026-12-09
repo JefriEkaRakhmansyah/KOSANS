@@ -43,10 +43,14 @@ let residents = [];
 let rooms = [];
 let bills = [];
 let reservations = [];
+const pendingReservationActions = new Set();
 let repairs = [];
+const pendingRepairActions = new Set();
 let ann = [];
 let contactMessages = [];
+const pendingContactMessageActions = new Set();
 let selectedGrade = "A";
+let selectedResidentStatus = "Aktif";
 
 const dueDateValue = (b) => {
   if (!b.due) return null;
@@ -165,7 +169,7 @@ function renderAdminDashboard() {
     block(
       "penghuni",
       "Data Penghuni",
-      `<div class="portal-toolbar"><input id="residentSearch" placeholder="Cari nama, username, kamar...">${btn("+ Tambah Penghuni", "addResident")}</div>${table(["ID", "Nama", "Username", "Kamar", "Kontak", "Dokumen", "Status", "Aksi"], residents.map((r, i) => `<tr><td>${escapeHtml(r.id)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.username || "-")}</td><td>${escapeHtml(r.room)}</td><td>${escapeHtml(r.phone || "-")}</td><td>${r.foto_ktp || r.file_perjanjian ? `<span class="status-pill">Tersimpan</span>` : "Belum ada"}</td><td>${escapeHtml(r.status)}</td><td>${btn("Edit", "editResident:" + r.id, "secondary")} ${btn("Lihat Dokumen", "viewDocs:" + i, "secondary")} ${r.status === "Aktif" ? btn("Nonaktifkan", "delResident:" + r.id, "danger") : "Nonaktif"}</td></tr>`).join(""))}`,
+      `<div class="room-grade-tabs resident-status-tabs" role="group" aria-label="Filter penghuni berdasarkan status"><button type="button" class="resident-status-tab ${selectedResidentStatus === "Aktif" ? "active" : ""}" data-resident-status="Aktif" aria-pressed="${selectedResidentStatus === "Aktif"}">Penghuni Aktif<small>${residents.filter((r) => r.status === "Aktif").length} penghuni</small></button><button type="button" class="resident-status-tab ${selectedResidentStatus === "Nonaktif" ? "active" : ""}" data-resident-status="Nonaktif" aria-pressed="${selectedResidentStatus === "Nonaktif"}">Penghuni Nonaktif<small>${residents.filter((r) => r.status === "Nonaktif").length} penghuni</small></button></div><div class="portal-toolbar"><input id="residentSearch" placeholder="Cari nama, username, kamar...">${btn("+ Tambah Penghuni", "addResident")}</div>${table(["ID", "Nama", "Username", "Kamar", "Kontak", "Dokumen", "Status", "Aksi"], residents.map((r, i) => `<tr data-resident-status="${escapeHtml(r.status)}"${r.status === selectedResidentStatus ? "" : " hidden"}><td>${escapeHtml(r.id)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.username || "-")}</td><td>${escapeHtml(r.room)}</td><td>${escapeHtml(r.phone || "-")}</td><td>${r.foto_ktp || r.file_perjanjian ? `<span class="status-pill">Tersimpan</span>` : "Belum ada"}</td><td>${escapeHtml(r.status)}</td><td>${btn("Edit", "editResident:" + r.id, "secondary")} ${btn("Lihat Dokumen", "viewDocs:" + i, "secondary")} ${r.status === "Aktif" ? btn("Nonaktifkan", "delResident:" + r.id, "danger") : "Nonaktif"}</td></tr>`).join(""))}`,
     ),
   );
 
@@ -178,13 +182,39 @@ function renderAdminDashboard() {
   );
 
   const dueAlerts = bills.filter(
-    (b) => b.status !== "Lunas" && dueInfo(b) !== "Belum dekat",
+    (b) => !["Lunas", "Ditolak"].includes(b.status) && dueInfo(b) !== "Belum dekat",
   );
+  const paymentRows = bills
+    .map((b, i) => {
+      const awaitingReview = ["Menunggu", "Menunggu verifikasi admin"].includes(b.status);
+      const action = awaitingReview
+        ? `${btn("Konfirmasi Lunas", "confirmPayment:" + i)} ${btn("Tolak", "rejectPayment:" + i, "danger")}`
+        : b.status === "Lunas" && b.invoice_id && (b.invoice_status !== "Berhasil" || !b.invoice_file_available)
+          ? btn(b.invoice_status === "Berhasil" ? "Pulihkan PDF" : b.invoice_status === "Gagal" ? "Coba Terbitkan Ulang" : "Terbitkan Invoice", "retryInvoice:" + i, "secondary")
+          : "-";
+      const note = b.status === "Ditolak" && b.note
+        ? `<br><small class="portal-muted">${escapeHtml(b.note)}</small>`
+        : "";
+      return `<tr><td>${escapeHtml(b.name)}</td><td>${escapeHtml(b.room)}</td><td>${escapeHtml(b.display_id || "-")}</td><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.method || "-")}</td><td>${escapeHtml(b.reported_at || "-")}</td><td>${escapeHtml(b.confirmed_at || "-")}</td><td><span class="status-pill">${escapeHtml(b.status)}</span>${note}</td><td>${escapeHtml(b.invoice_status || "-")}</td><td>${action}</td></tr>`;
+    })
+    .join("");
+  const invoiceRows = bills
+    .filter((b) => b.invoice_id || b.status === "Lunas")
+    .map((b, i) => {
+      const invoiceLinks = b.invoice_status === "Berhasil" && b.invoice_file_available && b.invoice_id
+        ? `<div class="invoice-actions"><a class="portal-btn secondary invoice-action" aria-label="Buka invoice PDF" target="_blank" rel="noopener" href="api/invoice.php?id=${encodeURIComponent(b.invoice_id)}"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20"><path d="M2.5 10s2.7-5 7.5-5 7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5Z"/><circle cx="10" cy="10" r="2.2"/></svg><span>Buka PDF</span></a><a class="portal-btn secondary invoice-action" aria-label="Unduh invoice PDF" href="api/invoice.php?id=${encodeURIComponent(b.invoice_id)}&download=1"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20"><path d="M10 2.5v9m0 0 3.5-3.5M10 11.5 6.5 8M3 13v3.5h14V13"/></svg><span>Unduh PDF</span></a></div>`
+        : `<span class="portal-muted">${b.invoice_status === "Berhasil" ? "PDF hilang atau rusak" : escapeHtml(b.invoice_status || "Belum tersedia")}</span>`;
+      const correctionAction = b.invoice_snapshot_status === "Tidak lengkap"
+        ? btn("Koreksi Snapshot", "correctSnapshot:" + i, "secondary")
+        : "";
+      return `<tr><td>${escapeHtml(b.name)}</td><td>${escapeHtml(b.room)}</td><td>${escapeHtml(b.display_id || "-")}</td><td>${escapeHtml(b.invoice_number || "-")}</td><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.method || "-")}</td><td>${escapeHtml(b.confirmed_at || "-")}</td><td>${invoiceLinks}</td><td>${correctionAction}</td></tr>`;
+    })
+    .join("");
   sections.push(
     block(
       "pembayaran",
       "Pembayaran & Invoice",
-      `<div class="portal-stats"><article><small>Total invoice</small><b>${bills.length}</b><span>Seluruh tagihan tercatat</span></article><article><small>Belum lunas</small><b>${bills.filter((b) => b.status !== "Lunas").length}</b><span>Perlu dipantau</span></article><article><small>Sudah lunas</small><b>${bills.filter((b) => b.status === "Lunas").length}</b><span>Pembayaran terverifikasi</span></article><article><small>Jatuh tempo / terlambat</small><b>${dueAlerts.length}</b><span>Pengingat untuk admin</span></article></div><div class="portal-card"><h3>Pengingat Tagihan untuk Admin</h3><p class="portal-muted">Invoice yang belum lunas dan jatuh tempo dalam 7 hari atau sudah terlambat akan muncul di sini.</p>${dueAlerts.length ? dueAlerts.map((b) => `<div class="portal-ann"><b>${escapeHtml(b.name)} · ${escapeHtml(b.room)}</b><p>${money(b.amount)} · Jatuh tempo ${escapeHtml(b.due)}</p><span class="status-pill">${escapeHtml(dueInfo(b))}</span></div>`).join("") : '<p class="portal-muted">Tidak ada tagihan yang perlu segera ditindaklanjuti.</p>'}</div><div class="portal-toolbar">${btn("+ Buat Invoice / Tagihan", "addBill")} ${btn("Ekspor CSV", "exportBills", "secondary")}</div>${table(["Penghuni", "Kamar", "Periode", "Nominal", "Jatuh Tempo", "Pengingat", "Status", "Aksi"], bills.map((b, i) => `<tr><td>${escapeHtml(b.name)}</td><td>${escapeHtml(b.room)}</td><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.due)}</td><td>${escapeHtml(dueInfo(b))}</td><td><span class="status-pill">${escapeHtml(b.status)}</span></td><td>${btn("Ubah Status", "billStatus:" + i)}</td></tr>`).join(""))}`,
+      `<div class="portal-stats"><article><small>Total tagihan</small><b>${bills.length}</b><span>Seluruh tagihan tercatat</span></article><article><small>Menunggu verifikasi</small><b>${bills.filter((b) => ["Menunggu", "Menunggu verifikasi admin"].includes(b.status)).length}</b><span>Perlu diperiksa</span></article><article><small>Sudah lunas</small><b>${bills.filter((b) => b.status === "Lunas").length}</b><span>Pembayaran terverifikasi</span></article><article><small>Ditolak</small><b>${bills.filter((b) => b.status === "Ditolak").length}</b><span>Alasan tersedia</span></article></div><div class="portal-card"><h3>Pengingat Tagihan untuk Admin</h3><p class="portal-muted">Tagihan belum lunas yang jatuh tempo dalam 7 hari atau sudah terlambat akan muncul di sini.</p>${dueAlerts.length ? dueAlerts.map((b) => `<div class="portal-ann"><b>${escapeHtml(b.name)} · ${escapeHtml(b.room)}</b><p>${money(b.amount)} · Jatuh tempo ${escapeHtml(b.due)}</p><span class="status-pill">${escapeHtml(dueInfo(b))}</span></div>`).join("") : '<p class="portal-muted">Tidak ada tagihan yang perlu segera ditindaklanjuti.</p>'}</div><div class="portal-toolbar">${btn("+ Buat Invoice / Tagihan", "addBill")} ${btn("Ekspor CSV", "exportBills", "secondary")}</div>${table(["Penghuni", "Kamar", "ID Tagihan", "Periode", "Nominal", "Metode", "Dilaporkan", "Dikonfirmasi", "Status / Catatan", "Status Invoice", "Aksi"], paymentRows)}<div class="portal-card"><h3>Riwayat Invoice</h3><div class="portal-toolbar"><input id="invoiceSearch" placeholder="Cari nama penghuni, ID tagihan, atau invoice..."></div>${table(["Penghuni", "Kamar", "ID Tagihan", "Nomor Invoice", "Periode", "Nominal", "Metode", "Tanggal Konfirmasi", "PDF", "Snapshot"], invoiceRows)}</div>`,
     ),
   );
 
@@ -196,8 +226,13 @@ function renderAdminDashboard() {
         ["Penghuni", "Jenis", "Tanggal", "Keterangan", "Status", "Aksi"],
         reservations
           .map(
-            (r) =>
-              `<tr>
+            (r) => {
+              const reviewActions =
+                r.status === "Menunggu"
+                  ? `${btn("Setujui", "approve:" + r.id)} ${btn("Tolak", "reject:" + r.id, "secondary")}`
+                  : "";
+              return (
+                `<tr>
                   <td>${escapeHtml(r.name || "Penghuni")}</td>
                   <td>${escapeHtml(r.type)}</td>
                   <td>${escapeHtml(r.date)}</td>
@@ -205,12 +240,13 @@ function renderAdminDashboard() {
                   <td><span class="status-pill">${escapeHtml(r.status)}</span></td>
                   <td>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                      ${btn("Setujui", "approve:" + r.id)}
-                      ${btn("Tolak", "reject:" + r.id, "secondary")}
+                      ${reviewActions}
                       ${btn("Hapus", "delReservation:" + r.id, "danger")}
                     </div>
                   </td>
-                </tr>`,
+                </tr>`
+              );
+            },
           )
           .join(""),
       ),
@@ -224,22 +260,27 @@ function renderAdminDashboard() {
       table(
         ["Pelapor", "Kamar", "Lokasi", "Deskripsi", "Status", "Aksi"],
         repairs
-          .map(
-            (r) => `<tr>
-        <td><b>${escapeHtml(r.name || "Penghuni")}</b><br><small class="portal-muted">${escapeHtml(r.date || "")}</small></td>
-        <td>${escapeHtml(r.room || "-")}</td>
-        <td>${escapeHtml(r.area)}</td>
-        <td style="white-space:pre-wrap;min-width:180px">${escapeHtml(r.desc || "")}</td>
-        <td><span class="status-pill">${escapeHtml(r.status)}</span></td>
-        <td>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            ${btn("Diproses", "repairProcess:" + r.id, "secondary")}
-            ${btn("Selesai", "repairDone:" + r.id)}
-            ${btn("Hapus", "delRepair:" + r.id, "danger")}
-          </div>
-        </td>
-      </tr>`,
-          )
+          .map((r) => {
+            const statusAction =
+              r.status === "Belum ditangani"
+                ? btn("Proses", "repairProcess:" + r.id, "secondary")
+                : r.status === "Diproses"
+                  ? btn("Selesaikan", "repairDone:" + r.id)
+                  : "";
+            return `<tr>
+              <td><b>${escapeHtml(r.name || "Penghuni")}</b><br><small class="portal-muted">${escapeHtml(r.date || "")}</small></td>
+              <td>${escapeHtml(r.room || "-")}</td>
+              <td>${escapeHtml(r.area)}</td>
+              <td style="white-space:pre-wrap;min-width:180px">${escapeHtml(r.desc || "")}</td>
+              <td><span class="status-pill">${escapeHtml(r.status)}</span></td>
+              <td>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  ${statusAction}
+                  ${btn("Hapus", "delRepair:" + r.id, "danger")}
+                </div>
+              </td>
+            </tr>`;
+          })
           .join(""),
       ),
     ),
@@ -257,7 +298,17 @@ function renderAdminDashboard() {
     block(
       "pesan",
       "Pesan dari Kontak Website",
-      `${table(["Tanggal", "Nama", "Email", "Nomor Kontak", "Subjek", "Pesan", "Status", "Aksi"], contactMessages.map((m) => `<tr><td>${escapeHtml(m.date || "-")}</td><td>${escapeHtml(m.name || "-")}</td><td>${escapeHtml(m.email || "-")}</td><td>${escapeHtml(m.phone || "-")}</td><td>${escapeHtml(m.subject || "-")}</td><td style="white-space:pre-wrap;min-width:180px">${escapeHtml(m.message || "")}</td><td><span class="status-pill">${escapeHtml(m.status || "Baru")}</span></td><td>${btn("Tandai dibaca", "readMessage:" + m.id, "secondary")} ${btn("Hapus", "deleteMessage:" + m.id, "danger")}</td></tr>`).join(""))}`,
+      `${table(["Tanggal", "Nama", "Email", "Nomor Kontak", "Subjek", "Pesan", "Status", "Aksi"], contactMessages.map((m) => {
+        const statusLabel = m.status === "Baru"
+          ? "Belum Dibaca"
+          : m.status === "Dibaca"
+            ? "Sudah Dibaca"
+            : m.status || "Status tidak diketahui";
+        const readAction = m.status === "Baru"
+          ? btn("Tandai Dibaca", "readMessage:" + m.id, "secondary")
+          : "";
+        return `<tr><td>${escapeHtml(m.date || "-")}</td><td>${escapeHtml(m.name || "-")}</td><td>${escapeHtml(m.email || "-")}</td><td>${escapeHtml(m.phone || "-")}</td><td>${escapeHtml(m.subject || "-")}</td><td style="white-space:pre-wrap;min-width:180px">${escapeHtml(m.message || "")}</td><td><span class="status-pill">${escapeHtml(statusLabel)}</span></td><td>${readAction} ${btn("Hapus", "deleteMessage:" + m.id, "danger")}</td></tr>`;
+      }).join(""))}`,
     ),
   );
 
@@ -327,8 +378,38 @@ function renderRoomRows() {
 }
 
 function bindDynamicEvents() {
-  $("#residentSearch")?.addEventListener("input", (e) => {
-    document.querySelectorAll("#admin-penghuni tbody tr").forEach((tr) => {
+  const applyResidentFilters = () => {
+    const query = ($("#residentSearch")?.value || "").trim().toLowerCase();
+    document
+      .querySelectorAll("#admin-penghuni tbody tr[data-resident-status]")
+      .forEach((tr) => {
+        tr.hidden =
+          tr.dataset.residentStatus !== selectedResidentStatus ||
+          !tr.innerText.toLowerCase().includes(query);
+      });
+  };
+
+  $("#residentSearch")?.addEventListener("input", () => {
+    applyResidentFilters();
+  });
+
+  document.querySelectorAll(".resident-status-tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      const status = button.dataset.residentStatus;
+      if (status !== "Aktif" && status !== "Nonaktif") return;
+
+      selectedResidentStatus = status;
+      document.querySelectorAll(".resident-status-tab").forEach((tab) => {
+        const selected = tab === button;
+        tab.classList.toggle("active", selected);
+        tab.setAttribute("aria-pressed", String(selected));
+      });
+      applyResidentFilters();
+    });
+  });
+
+  $("#invoiceSearch")?.addEventListener("input", (e) => {
+    document.querySelectorAll("#admin-pembayaran .portal-card:last-child tbody tr").forEach((tr) => {
       tr.hidden = !tr.innerText
         .toLowerCase()
         .includes(e.target.value.toLowerCase());
@@ -424,11 +505,14 @@ async function readAdminResponse(response) {
     throw new Error("Akses ditolak. Endpoint ini hanya untuk admin.");
   }
   if (!response.ok || !data || data.success !== true) {
-    throw new Error(
+    const error = new Error(
       data && typeof data.message === "string"
         ? data.message
         : "Permintaan admin gagal diproses.",
     );
+    error.status = response.status;
+    error.code = data?.code;
+    throw error;
   }
 
   return data;
@@ -555,7 +639,7 @@ document.addEventListener("click", async (e) => {
     if (confirm("Nonaktifkan akun penghuni? Riwayat sewa dan transaksi akan tetap disimpan.")) {
       const out = await postJSON("api/admin.php?action=del_resident", { id: param });
       toast(out.message || (out.success ? "Akun penghuni dinonaktifkan." : "Gagal menonaktifkan akun."));
-      loadAdminData();
+      await loadAdminData();
     }
   }
 
@@ -603,27 +687,212 @@ document.addEventListener("click", async (e) => {
     });
   }
 
-  if (act === "billStatus") {
+  if (act === "confirmPayment") {
     const b = bills[Number(param)];
     if (!b) {
       toast("Data tagihan tidak ditemukan. Muat ulang dashboard.");
       return;
     }
-    await postJSON("api/admin.php?action=toggle_bill", {
-      id: b.id,
-      currentStatus: b.status,
-    });
-    toast("Status pembayaran diperbarui.");
-    await loadAdminData();
+    const methodOptions = `${b.method ? "" : '<option value="" selected disabled>Pilih metode yang diterima</option>'}${["QRIS", "Offline"]
+      .map((method) => `<option value="${method}" ${b.method === method ? "selected" : ""}>${method}</option>`)
+      .join("")}`;
+    modal(
+      "Konfirmasi Pembayaran",
+      `<p class="portal-muted">Pastikan pembayaran benar-benar telah diterima. Setelah dikonfirmasi Lunas, invoice PDF akan diterbitkan.</p><label>Metode yang diterima<select name="method" required>${methodOptions}</select></label>`,
+      async (form) => {
+        const method = new FormData(form).get("method");
+        const result = await postJSON("api/admin.php?action=confirm_payment", {
+          id: b.id,
+          method,
+        });
+        toast(result.message || "Pembayaran dikonfirmasi.");
+        await loadAdminData();
+        return true;
+      },
+    );
+  }
+
+  if (act === "rejectPayment") {
+    const b = bills[Number(param)];
+    if (!b) {
+      toast("Data tagihan tidak ditemukan. Muat ulang dashboard.");
+      return;
+    }
+    modal(
+      "Tolak Pembayaran",
+      `<p class="portal-muted">${escapeHtml(b.name)} · ${escapeHtml(b.display_id || "-")} · ${money(b.amount)}</p><label>Alasan penolakan<textarea name="reason" maxlength="1000" required placeholder="Jelaskan alasan pembayaran ditolak"></textarea></label>`,
+      async (form) => {
+        const reason = new FormData(form).get("reason");
+        const result = await postJSON("api/admin.php?action=reject_payment", {
+          id: b.id,
+          reason,
+        });
+        toast(result.message || "Pembayaran ditolak.");
+        await loadAdminData();
+        return true;
+      },
+    );
+  }
+
+  if (act === "retryInvoice") {
+    const b = bills[Number(param)];
+    if (!b) {
+      toast("Data pembayaran tidak ditemukan. Muat ulang dashboard.");
+      return;
+    }
+
+    const issueInvoice = async (method) => {
+      const result = await postJSON("api/admin.php?action=retry_invoice", {
+        id: b.id,
+        ...(method ? { method } : {}),
+      });
+      toast(result.message || "Status penerbitan invoice diperbarui.");
+      await loadAdminData();
+    };
+
+    if (b.method) {
+      await issueInvoice(null);
+    } else {
+      modal(
+        "Pilih Metode Pembayaran",
+        `<p class="portal-muted">Metode pembayaran untuk transaksi lama ini belum tercatat. Pilih metode yang benar-benar diterima.</p><label>Metode pembayaran<select name="method" required><option value="" selected disabled>Pilih metode</option><option value="QRIS">QRIS</option><option value="Offline">Offline</option></select></label>`,
+        async (form) => {
+          await issueInvoice(new FormData(form).get("method"));
+          return true;
+        },
+      );
+    }
+  }
+
+  if (act === "correctSnapshot") {
+    const b = bills[Number(param)];
+    if (!b || !b.invoice_id) {
+      toast("Data invoice tidak ditemukan. Muat ulang dashboard.");
+      return;
+    }
+
+    modal(
+      "Koreksi Snapshot Invoice",
+      `<p class="portal-muted">Koreksi akan dicatat sebagai revisi append-only. Isi hanya nilai yang didukung bukti; snapshot asli dan riwayat pembayaran tidak diubah.</p><label>Nilai koreksi (JSON)<textarea name="changes" required rows="5" placeholder='{"tanggal_bayar":"YYYY-MM-DD HH:MM:SS"}'></textarea></label><label>Alasan koreksi<textarea name="reason" required maxlength="2000"></textarea></label><label>Sumber bukti<textarea name="evidence" required maxlength="1000" placeholder="Nomor dokumen atau lokasi bukti yang dapat diaudit"></textarea></label>`,
+      async (form) => {
+        let changes;
+        try {
+          changes = JSON.parse(new FormData(form).get("changes"));
+        } catch (error) {
+          toast("Format nilai koreksi harus JSON yang valid.");
+          return false;
+        }
+        if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
+          toast("Nilai koreksi harus berupa objek JSON.");
+          return false;
+        }
+        const values = new FormData(form);
+        const result = await postJSON("api/admin.php?action=correct_invoice_snapshot", {
+          id: b.invoice_id,
+          changes,
+          reason: values.get("reason"),
+          evidence: values.get("evidence"),
+        });
+        toast(result.message || "Koreksi snapshot dicatat.");
+        await loadAdminData();
+        return true;
+      },
+    );
+  }
+
+  if (act === "addBill") {
+    const eligibleResidents = residents.filter(
+      (resident) => resident.status === "Aktif" && resident.room && resident.room !== "-",
+    );
+    if (!eligibleResidents.length) {
+      toast("Belum ada penghuni aktif dengan kontrak sewa untuk dibuatkan tagihan.");
+      return;
+    }
+
+    const now = new Date();
+    const period = new Intl.DateTimeFormat("id-ID", {
+      month: "long",
+      year: "numeric",
+    }).format(now);
+    const dueDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+    const due = `${dueDate.getFullYear()}-${String(dueDate.getMonth() + 1).padStart(2, "0")}-${String(dueDate.getDate()).padStart(2, "0")}`;
+
+    modal(
+      "Buat Invoice / Tagihan",
+      `
+        <label>Penghuni<select name="residentId" required>${eligibleResidents.map((resident) => `<option value="${escapeHtml(resident.id)}">${escapeHtml(resident.name)} · Kamar ${escapeHtml(resident.room)}</option>`).join("")}</select></label>
+        <label>Periode tagihan<input name="period" maxlength="50" value="${escapeHtml(period)}" required></label>
+        <label>Total yang harus dibayar (Rp)<input name="amount" type="number" min="1" step="1" required placeholder="Contoh: 1200000"></label>
+        <label>Tenggat waktu pembayaran<input name="due" type="date" value="${due}" required></label>
+        <label>Catatan (opsional)<textarea name="note" maxlength="5000" placeholder="Contoh: biaya sewa bulan ini"></textarea></label>
+      `,
+      async (form) => {
+        const data = Object.fromEntries(new FormData(form));
+        await postJSON("api/admin.php?action=add_bill", data);
+        toast("Invoice berhasil dibuat.");
+        await loadAdminData();
+        return true;
+      },
+    );
   }
 
   if (act === "approve" || act === "reject") {
-    await postJSON("api/admin.php?action=update_reservation", {
-      id: param,
-      status: act === "approve" ? "Disetujui" : "Ditolak",
+    const reservation = reservations.find(
+      (item) => String(item.id) === param,
+    );
+    if (!reservation || reservation.status !== "Menunggu") {
+      toast("Reservasi tidak lagi berstatus Menunggu. Memuat status terbaru.");
+      await loadAdminData();
+      return;
+    }
+    if (pendingReservationActions.has(param)) return;
+
+    pendingReservationActions.add(param);
+    const row = e.target.closest("tr");
+    const actionButtons = [...(row?.querySelectorAll("button[data-act]") || [])]
+      .filter((button) => {
+        const buttonAction = button.dataset.act.split(":")[0];
+        return buttonAction === "approve" || buttonAction === "reject";
+      });
+    actionButtons.forEach((button) => {
+      button.disabled = true;
     });
-    toast("Status reservasi diperbarui.");
-    await loadAdminData();
+
+    let updateSucceeded = false;
+    let keepActionsDisabled = false;
+    try {
+      const result = await postJSON("api/admin.php?action=update_reservation", {
+        id: param,
+        status: act === "approve" ? "Disetujui" : "Ditolak",
+      });
+      updateSucceeded = true;
+      await loadAdminData();
+      if (row?.isConnected) {
+        actionButtons.forEach((button) => {
+          button.disabled = true;
+        });
+        toast("Status tersimpan, tetapi tampilan gagal diperbarui. Muat ulang halaman.");
+      } else {
+        toast(result.message || "Status reservasi diperbarui.");
+      }
+    } catch (error) {
+      if (error?.status !== 409) throw error;
+
+      await loadAdminData();
+      keepActionsDisabled = Boolean(row?.isConnected);
+      toast(
+        keepActionsDisabled
+          ? "Status reservasi berubah, tetapi data terbaru gagal dimuat. Muat ulang halaman."
+          : error.message,
+      );
+    } finally {
+      pendingReservationActions.delete(param);
+      if (!updateSucceeded && !keepActionsDisabled) {
+        actionButtons.forEach((button) => {
+          button.disabled = false;
+        });
+      }
+    }
   }
 
   if (act === "delReservation") {
@@ -635,12 +904,63 @@ document.addEventListener("click", async (e) => {
   }
 
   if (act === "repairProcess" || act === "repairDone") {
-    await postJSON("api/admin.php?action=update_repair", {
-      id: param,
-      status: act === "repairDone" ? "Selesai" : "Diproses",
+    const expectedStatus =
+      act === "repairProcess" ? "Belum ditangani" : "Diproses";
+    const nextStatus = act === "repairProcess" ? "Diproses" : "Selesai";
+    const repair = repairs.find((item) => String(item.id) === param);
+    if (!repair || repair.status !== expectedStatus) {
+      toast("Status keluhan sudah berubah. Memuat status terbaru.");
+      await loadAdminData();
+      return;
+    }
+    if (pendingRepairActions.has(param)) return;
+
+    pendingRepairActions.add(param);
+    const row = e.target.closest("tr");
+    const actionButtons = [...(row?.querySelectorAll("button[data-act]") || [])]
+      .filter((button) => {
+        const buttonAction = button.dataset.act.split(":")[0];
+        return buttonAction === "repairProcess" || buttonAction === "repairDone";
+      });
+    actionButtons.forEach((button) => {
+      button.disabled = true;
     });
-    toast("Status keluhan diperbarui.");
-    await loadAdminData();
+
+    let updateSucceeded = false;
+    let keepActionsDisabled = false;
+    try {
+      const result = await postJSON("api/admin.php?action=update_repair", {
+        id: param,
+        status: nextStatus,
+      });
+      updateSucceeded = true;
+      await loadAdminData();
+      if (row?.isConnected) {
+        actionButtons.forEach((button) => {
+          button.disabled = true;
+        });
+        toast("Status tersimpan, tetapi tampilan gagal diperbarui. Muat ulang halaman.");
+      } else {
+        toast(result.message || "Status keluhan diperbarui.");
+      }
+    } catch (error) {
+      if (error?.status !== 409) throw error;
+
+      await loadAdminData();
+      keepActionsDisabled = Boolean(row?.isConnected);
+      toast(
+        keepActionsDisabled
+          ? "Status keluhan berubah, tetapi data terbaru gagal dimuat. Muat ulang halaman."
+          : error.message,
+      );
+    } finally {
+      pendingRepairActions.delete(param);
+      if (!updateSucceeded && !keepActionsDisabled) {
+        actionButtons.forEach((button) => {
+          button.disabled = false;
+        });
+      }
+    }
   }
 
   if (act === "delRepair") {
@@ -676,8 +996,46 @@ document.addEventListener("click", async (e) => {
   }
 
   if (act === "readMessage") {
-    await postJSON("api/admin.php?action=read_msg", { id: param });
-    await loadAdminData();
+    const message = contactMessages.find(
+      (item) => String(item.id) === param,
+    );
+    if (!message || message.status !== "Baru") {
+      toast("Pesan sudah berubah status atau tidak ditemukan. Memuat data terbaru.");
+      await loadAdminData();
+      return;
+    }
+    if (pendingContactMessageActions.has(param)) return;
+
+    pendingContactMessageActions.add(param);
+    const row = e.target.closest("tr");
+    const readButtons = [
+      ...(row?.querySelectorAll('button[data-act^="readMessage:"]') || []),
+    ];
+    readButtons.forEach((button) => {
+      button.disabled = true;
+    });
+
+    let updateSucceeded = false;
+    try {
+      await postJSON("api/admin.php?action=read_msg", { id: param });
+      updateSucceeded = true;
+      await loadAdminData();
+      if (row?.isConnected) {
+        readButtons.forEach((button) => {
+          button.disabled = true;
+        });
+        toast("Pesan tersimpan, tetapi tampilan gagal diperbarui. Muat ulang halaman.");
+      } else {
+        toast("Pesan ditandai Sudah Dibaca.");
+      }
+    } finally {
+      pendingContactMessageActions.delete(param);
+      if (!updateSucceeded) {
+        readButtons.forEach((button) => {
+          button.disabled = false;
+        });
+      }
+    }
   }
 
   if (act === "deleteMessage") {
@@ -714,7 +1072,7 @@ document.addEventListener("click", async (e) => {
   if (act === "exportBills" || act === "exportAll") {
     let rows =
       act === "exportBills"
-        ? bills.map((x) => [x.name, x.room, x.amount, x.due, x.status])
+        ? bills.map((x) => [x.name, x.room, x.display_id || "-", x.period, x.amount, x.due, x.method, x.status, x.reported_at, x.confirmed_at, x.invoice_number || "-", x.invoice_status])
         : [
             ["Total kamar", rooms.length],
             ["Penghuni", residents.length],

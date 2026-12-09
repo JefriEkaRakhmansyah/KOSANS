@@ -36,6 +36,51 @@ function kosans_require_role($role)
         echo json_encode(["success" => false, "message" => "Anda tidak memiliki akses."]);
         exit;
     }
+
+    $userId = $_SESSION['user_id'] ?? null;
+    if (!is_string($userId) || $userId === '') {
+        kosans_expire_session();
+        http_response_code(401);
+        echo json_encode(["success" => false, "message" => "Sesi tidak valid. Silakan masuk kembali."]);
+        exit;
+    }
+
+    global $pdo;
+    if ($role === 'admin') {
+        $statement = $pdo->prepare("SELECT 1 FROM admin WHERE id_admin = ? LIMIT 1");
+        $statement->execute([$userId]);
+        $accountExists = (bool) $statement->fetchColumn();
+        $accountActive = true;
+    } elseif ($role === 'tenant') {
+        $statement = $pdo->prepare("SELECT status_akun FROM customer WHERE id_customer = ? LIMIT 1");
+        $statement->execute([$userId]);
+        $accountStatus = $statement->fetchColumn();
+        $accountExists = $accountStatus !== false;
+        $accountActive = $accountStatus === 'Aktif';
+    } else {
+        $accountExists = false;
+        $accountActive = false;
+    }
+
+    if (!$accountExists) {
+        kosans_expire_session();
+        http_response_code(401);
+        echo json_encode(["success" => false, "message" => "Sesi tidak valid. Silakan masuk kembali."]);
+        exit;
+    }
+
+    if (!$accountActive) {
+        kosans_expire_session();
+        http_response_code(403);
+        echo json_encode(["success" => false, "message" => "Akun Anda berstatus nonaktif. Silakan hubungi admin."]);
+        exit;
+    }
+}
+
+function kosans_expire_session()
+{
+    $_SESSION = [];
+    session_destroy();
 }
 
 function kosans_require_same_origin()

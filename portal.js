@@ -140,8 +140,8 @@ function renderPortal() {
     <div class="portal-hero portal-hero-photo"><div><p>PORTAL PENGHUNI KOSAN'S</p><h2>Selamat datang, ${escapeHtml(profile.name)}!</h2><p>Semua kebutuhan tempat tinggalmu dapat dikelola dari satu halaman. Pilih menu di sebelah kiri untuk menuju bagian yang kamu perlukan.</p></div></div>
     <div class="portal-stats">
       <article><small>Kamar Saya</small><b>${escapeHtml(profile.room || "Belum ditentukan")}</b><span>Kos khusus pria</span></article>
-      <article><small>Tagihan berikutnya</small><b>${money(unpaidBill?.amount || 0)}</b><span>${escapeHtml(unpaidBill?.period || "Tidak ada tagihan")}</span></article>
-      <article><small>Status pembayaran</small><b>${escapeHtml(unpaidBill?.status || "Lunas / Kosong")}</b><span>Periksa menu pembayaran</span></article>
+      <article><small>Tagihan berikutnya</small><b>${unpaidBill ? money(unpaidBill.amount) : "-"}</b><span>${escapeHtml(unpaidBill?.period || "Belum ada tagihan")}</span></article>
+      <article><small>Status pembayaran</small><b>${escapeHtml(unpaidBill?.status || "Belum ada tagihan")}</b><span>Periksa menu pembayaran</span></article>
       <article><small>Pengajuan aktif</small><b>${reservations.filter((r) => r.status === "Menunggu").length}</b><span>Reservasi menunggu</span></article>
     </div>
     <div class="portal-dashboard-grid">
@@ -173,8 +173,23 @@ function renderPortal() {
       "pembayaran",
       "Tagihan & Riwayat Pembayaran",
       panel(
-        "Daftar Tagihan",
-        `${bills.length ? `<div class="portal-table-wrap"><table class="portal-table"><thead><tr><th>Periode</th><th>Nominal</th><th>Jatuh Tempo</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${bills.map((b, i) => `<tr><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.due || "-")}</td><td><span class="status-pill">${escapeHtml(b.status)}</span></td><td>${b.status === "Menunggu" ? `<button class="portal-btn" onclick="pay(${i})">Bayar</button>` : "-"}</td></tr>`).join("")}</tbody></table></div>` : "Belum ada tagihan."}`,
+        "Tagihan dan Invoice",
+        `${bills.length ? `<div class="portal-table-wrap"><table class="portal-table"><thead><tr><th>ID Tagihan</th><th>Periode</th><th>Nominal</th><th>Metode</th><th>Jatuh Tempo</th><th>Dilaporkan</th><th>Dikonfirmasi</th><th>Status</th><th>Nomor Invoice / PDF</th><th>Aksi</th></tr></thead><tbody>${bills.map((b, i) => {
+          const invoice = b.invoice_status === "Berhasil" && b.invoice_file_available && b.invoice_id
+            ? `<div class="invoice-actions"><a class="portal-btn secondary invoice-action" aria-label="Buka invoice PDF" target="_blank" rel="noopener" href="api/invoice.php?id=${encodeURIComponent(b.invoice_id)}"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20"><path d="M2.5 10s2.7-5 7.5-5 7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5Z"/><circle cx="10" cy="10" r="2.2"/></svg><span>Buka PDF</span></a><a class="portal-btn secondary invoice-action" aria-label="Unduh invoice PDF" href="api/invoice.php?id=${encodeURIComponent(b.invoice_id)}&download=1"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20"><path d="M10 2.5v9m0 0 3.5-3.5M10 11.5 6.5 8M3 13v3.5h14V13"/></svg><span>Unduh PDF</span></a></div>`
+            : b.status === "Lunas"
+              ? `<span class="portal-muted">${b.invoice_status === "Berhasil" ? "PDF tidak tersedia; admin perlu memulihkannya" : `PDF ${escapeHtml(b.invoice_status || "belum tersedia")}`}</span>`
+              : "-";
+          const statusNote = b.status === "Ditolak" && b.note
+            ? `<br><small class="portal-muted">${escapeHtml(b.note)}</small>`
+            : "";
+          const action = b.status === "Menunggu"
+            ? `<button class="portal-btn" onclick="pay(${i})">Bayar / Pilih Metode</button>`
+            : b.status === "Menunggu verifikasi admin"
+              ? '<span class="portal-muted">Menunggu verifikasi admin</span>'
+              : "-";
+          return `<tr><td>${escapeHtml(b.display_id || "-")}</td><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.method || "-")}</td><td>${escapeHtml(b.due || "-")}</td><td>${escapeHtml(b.reported_at || "-")}</td><td>${escapeHtml(b.confirmed_at || "-")}</td><td><span class="status-pill">${escapeHtml(b.status)}</span>${statusNote}</td><td>${b.invoice_number ? `<span class="invoice-display-id">${escapeHtml(b.invoice_number)}</span><br>` : escapeHtml("-")}${invoice}</td><td>${action}</td></tr>`;
+        }).join("")}</tbody></table></div>` : "Belum ada tagihan."}`,
       ),
     ),
   );
@@ -239,22 +254,62 @@ function renderPortal() {
   bindPortalEvents();
 }
 
-window.pay = (i) => {
+window.pay = async (i) => {
   const bill = bills[i];
   if (!bill || bill.status !== "Menunggu") return;
+  if (!bill.method) {
+    try {
+      const result = await postPortalAction("set_payment_method", {
+        id: bill.id,
+        method: "QRIS",
+      });
+      bill.method = result.method;
+    } catch (error) {
+      if (!authRedirectStarted) {
+        toast(error instanceof Error ? error.message : "Metode QRIS gagal disimpan.");
+      }
+      return;
+    }
+  }
+
   const old = document.querySelector(".tenant-payment-modal");
   if (old) old.remove();
+
+  const whatsappNumber = window.KOSANS_CONTACT?.adminWhatsApp;
+  const whatsappUrl =
+    typeof whatsappNumber === "string" && /^\d{8,20}$/.test(whatsappNumber)
+      ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent([
+          "Halo Admin KOSAN'S, saya ingin melakukan pembayaran sewa kos secara offline.",
+          "",
+          "Berikut detail tagihan saya:",
+          "",
+          `Nama Penghuni: ${profile?.name || "-"}`,
+          `Nomor Kamar: ${bill.room || profile?.room || "-"}`,
+          `ID Tagihan: ${bill.display_id || "-"}`,
+          `Periode Tagihan: ${bill.period || "-"}`,
+          `Total Pembayaran: ${money(bill.amount)}`,
+          "Metode Pembayaran: Offline",
+          "",
+          "Mohon informasi mengenai prosedur pembayaran offline.",
+          "",
+          "Terima kasih.",
+        ].join("\n"))}`
+      : null;
 
   const modal = document.createElement("div");
   modal.className = "tenant-payment-modal";
   modal.innerHTML = `<div class="tenant-payment-dialog" role="dialog" aria-modal="true" aria-labelledby="paymentTitle">
     <button type="button" class="tenant-payment-close" aria-label="Tutup">×</button>
     <p class="eyebrow">KOSAN'S · PEMBAYARAN</p><h2 id="paymentTitle">Selesaikan Pembayaran</h2>
-    <p class="tenant-payment-subtitle">Pindai QR Code pembayaran melalui aplikasi e-wallet atau mobile banking yang mendukung QRIS.</p>
-    <div class="tenant-payment-summary"><span>Periode tagihan</span><b>${escapeHtml(bill.period || "-")}</b><span>Total pembayaran</span><strong>${money(bill.amount)}</strong><span>Jatuh tempo</span><b>${escapeHtml(bill.due || "-")}</b></div>
-    <div class="tenant-qris-placeholder"><div class="tenant-qris-icon"><span>▦</span></div><b>QRIS KOSAN'S</b><p>QR Code pembayaran akan ditampilkan di area ini setelah QRIS resmi milik pengelola dihubungkan.</p><small>Belum tersedia · Prototype</small></div>
+    <p class="tenant-payment-subtitle">Pilih QRIS atau pembayaran langsung melalui admin.</p>
+    <div class="tenant-payment-summary"><span>ID tagihan</span><b>${escapeHtml(bill.display_id || "-")}</b><span>Periode tagihan</span><b>${escapeHtml(bill.period || "-")}</b><span>Total pembayaran</span><strong>${money(bill.amount)}</strong><span>Jatuh tempo</span><b>${escapeHtml(bill.due || "-")}</b></div>
+    <div class="tenant-payment-methods" role="group" aria-label="Pilih metode pembayaran">
+      <button type="button" class="tenant-payment-method" data-method="QRIS">QRIS<small>Bayar dengan pindai kode</small></button>
+      <button type="button" class="tenant-payment-method" data-method="Offline">Offline<small>Hubungi admin via WhatsApp</small></button>
+    </div>
+    <div class="tenant-payment-content"></div>
     <div class="tenant-payment-note">Jangan melakukan transfer ke rekening atau QR yang belum dikonfirmasi oleh pengelola.</div>
-    <div class="tenant-payment-actions"><button type="button" class="portal-btn secondary" data-close>Batalkan</button><button type="button" class="portal-btn" data-paid>Saya Sudah Bayar</button></div>
+    <div class="tenant-payment-actions"><button type="button" class="portal-btn secondary" data-close>Batalkan</button></div>
   </div>`;
   document.body.append(modal);
 
@@ -265,18 +320,83 @@ window.pay = (i) => {
     if (e.target === modal) close();
   });
 
-  modal.querySelector("[data-paid]").onclick = async () => {
+  const renderPaymentMethod = (method) => {
+    modal.querySelectorAll("[data-method]").forEach((button) => {
+      const selected = button.dataset.method === method;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", selected ? "true" : "false");
+    });
+
+    const content = modal.querySelector(".tenant-payment-content");
+    if (method === "QRIS") {
+      content.innerHTML = `<div class="tenant-qris-panel">
+        <b>QRIS KOSAN'S</b>
+        <img class="tenant-qris-image" src="assets/images/qris-kosans.jpeg" alt="QRIS KOSAN'S">
+        <p>QRIS ini bersifat statis. Masukkan nominal <strong>${money(bill.amount)}</strong> secara manual sesuai tagihan.</p>
+        <ol><li>Buka aplikasi mobile banking atau e-wallet yang mendukung QRIS.</li><li>Pindai kode QRIS di atas.</li><li>Masukkan nominal tagihan secara manual dan periksa nama merchant sebelum membayar.</li></ol>
+        <button type="button" class="portal-btn" data-paid>Saya Sudah Bayar</button>
+      </div>`;
+      return;
+    }
+
+    content.innerHTML = `<div class="tenant-offline-panel">
+      <b>Pembayaran Offline</b>
+      <p>Pembayaran dilakukan secara langsung melalui admin. Membuka WhatsApp tidak mengubah status tagihan.</p>
+      <ol><li>Hubungi admin dan ikuti prosedur pembayaran.</li><li>Lakukan pembayaran langsung kepada admin.</li><li>Setelah pembayaran diterima, tekan “Saya Sudah Bayar” untuk meminta verifikasi.</li></ol>
+      ${whatsappUrl
+        ? `<a class="portal-btn secondary" href="${escapeHtml(whatsappUrl)}" target="_blank" rel="noopener noreferrer">Hubungi Admin via WhatsApp</a>`
+        : '<p class="portal-muted">Nomor WhatsApp admin belum tersedia. Hubungi pengelola melalui kanal resmi.</p>'}
+      <button type="button" class="portal-btn" data-paid>Saya Sudah Bayar</button>
+    </div>`;
+  };
+
+  modal.querySelectorAll("[data-method]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const method = button.dataset.method;
+      if (bill.method === method) {
+        renderPaymentMethod(method);
+        return;
+      }
+      modal.querySelectorAll("[data-method]").forEach((option) => {
+        option.disabled = true;
+      });
+      try {
+        const result = await postPortalAction("set_payment_method", {
+          id: bill.id,
+          method,
+        });
+        bill.method = result.method;
+        renderPaymentMethod(result.method);
+      } catch (error) {
+        if (!authRedirectStarted) {
+          toast(error instanceof Error ? error.message : "Metode pembayaran gagal diperbarui.");
+        }
+      } finally {
+        modal.querySelectorAll("[data-method]").forEach((option) => {
+          option.disabled = false;
+        });
+      }
+    });
+  });
+
+  renderPaymentMethod(bill.method || "QRIS");
+
+  modal.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-paid]");
+    if (!button) return;
+    button.disabled = true;
     try {
       await postPortalAction("pay_bill", { id: bill.id });
       close();
       toast("Konfirmasi pembayaran dicatat. Menunggu verifikasi admin.");
       await loadPortalData();
     } catch (error) {
+      button.disabled = false;
       if (!authRedirectStarted) {
         toast(error instanceof Error ? error.message : "Konfirmasi pembayaran gagal.");
       }
     }
-  };
+  });
 };
 
 function bindPortalEvents() {

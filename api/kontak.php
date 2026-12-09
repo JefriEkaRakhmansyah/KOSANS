@@ -1,5 +1,6 @@
 <?php
 require_once 'config.php';
+require_once __DIR__ . '/id_sequence.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 
@@ -8,7 +9,7 @@ if ($method === 'GET') {
     echo json_encode($stmt->fetchAll());
 } elseif ($method === 'POST') {
     $d = json_decode(file_get_contents("php://input"), true);
-    $id = 'MSG-' . time() . rand(10, 99);
+    $id = kosans_allocate_id($pdo, 'pesan_kontak');
     $stmt = $pdo->prepare("INSERT INTO pesan_kontak (id_pesan, nama, email, no_kontak, subjek, pesan, status) VALUES (?, ?, ?, ?, ?, ?, 'Baru')");
     $stmt->execute([
         $id,

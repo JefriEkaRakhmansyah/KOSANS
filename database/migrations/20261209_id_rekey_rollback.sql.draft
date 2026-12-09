@@ -1,0 +1,45 @@
+-- DRAFT ONLY - NOT AN EXECUTABLE ROLLBACK.
+-- File intentionally uses the .sql.draft suffix and is not included by *.sql runners.
+-- No statement in this file has been run.
+-- Payment rollback is also blocked until the historical snapshot/PDF policy has
+-- been approved and tested; see 20261209_id_rekey_design.md.
+-- Requires maintenance mode, the retained mapping table, and the same verified
+-- database copy/baseline used for the proposed migration.
+--
+-- 0. Stop all application writes. Do not rollback after new application writes
+-- have resumed; restore a verified backup instead if the mapping is incomplete.
+--
+-- 1. Verify one-to-one mapping for every migrated entity:
+-- SELECT migration_key, entity, COUNT(*), COUNT(DISTINCT old_id),
+--        COUNT(DISTINCT new_id), COUNT(DISTINCT temporary_id)
+-- FROM kosans_id_migration_map
+-- WHERE migration_key = 'id_rekey_20261209'
+-- GROUP BY migration_key, entity;
+-- Abort unless all counts match the approved pre-migration mapping.
+--
+-- 2. Drop the same affected foreign keys as the proposal, including
+-- fk_invoice_pembayaran. Keep room/type FKs.
+-- Temporarily drop only the three invoice-history UPDATE triggers; keep DELETE
+-- guards active.
+--
+-- 3. Reverse in two collision-safe phases using the retained mapping:
+--   a. set each current new primary key to its temporary_id;
+--   b. set all child references new_id -> temporary_id;
+--   c. set primary keys temporary_id -> old_id;
+--   d. set child references temporary_id -> old_id.
+-- Reverse entities and references from the mapping table, not by regenerating
+-- an order or calculating IDs from current row counts.
+--
+-- Reverse invoice.id_pembayaran and pembayaran.id_pembayaran using their
+-- retained mapping. Keep kode_tagihan values, kode_invoice, nomor_invoice,
+-- snapshot id_pembayaran values, PDF pointers and PDF files unchanged.
+-- This restores snapshot/live ID equality only if the approved forward policy
+-- kept historical snapshot values untouched.
+--
+-- 4. Recreate the exact original FK definitions, indexes and UPDATE triggers.
+-- Do not delete the mapping table or sequence rows during the rollback window.
+-- New-prefix counters can remain unused if the old application is restored.
+--
+-- 5. Compare against pre-migration counts, all original IDs and relationships,
+-- invoice snapshot/history fields, PDF paths/hashes, and protected room/type
+-- identifiers. Keep the site in maintenance mode if any check fails.

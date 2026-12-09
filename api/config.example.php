@@ -2,11 +2,15 @@
 <?php
 header("Content-Type: application/json; charset=UTF-8");
 
-// Konfigurasi database lokal
-$host   = "localhost";
-$dbname = "kosans";
-$user   = "root";
-$pass   = ""; // Isi sesuai password database masing-masing
+// Environment variables override these local-development defaults.
+$host = getenv('KOSANS_DB_HOST');
+$dbname = getenv('KOSANS_DB_NAME');
+$user = getenv('KOSANS_DB_USER');
+$pass = getenv('KOSANS_DB_PASSWORD');
+$host = $host === false || $host === '' ? 'localhost' : $host;
+$dbname = $dbname === false || $dbname === '' ? 'kosans' : $dbname;
+$user = $user === false || $user === '' ? 'root' : $user;
+$pass = $pass === false ? '' : $pass;
 
 try {
     $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8mb4", $user, $pass);
