@@ -400,14 +400,11 @@ function renderAdminDashboard() {
     ),
   );
 
-  let paid = bills
-    .filter((b) => b.status === "Lunas")
-    .reduce((s, b) => s + Number(b.amount), 0);
   sections.push(
     block(
       "laporan",
       "Laporan & Analitik",
-      `<div class="portal-stats"><article><small>Total kamar</small><b>${totalRooms}</b></article><article><small>Penghuni aktif</small><b>${residents.length}</b></article><article><small>Pendapatan lunas</small><b>${money(paid)}</b></article><article><small>Permintaan terbuka</small><b>${reservations.filter((r) => r.status === "Menunggu").length + repairs.filter((r) => r.status !== "Selesai").length}</b></article></div>${btn("Unduh Laporan CSV", "exportAll")}`,
+      '<div id="analyticsReportRoot"></div>',
     ),
   );
 
@@ -422,6 +419,7 @@ function renderAdminDashboard() {
   $("#portalContent").innerHTML = sections.join("");
   bindDynamicEvents();
   renderRoomRows();
+  window.dispatchEvent(new Event("admin-dashboard-rendered"));
 }
 
 function renderRoomRows() {
