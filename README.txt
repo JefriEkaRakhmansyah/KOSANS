@@ -100,3 +100,18 @@ REVISI 18 - SNAPSHOT HISTORIS DAN REGENERASI PDF INVOICE:
 - Tinjau berurutan database/migrations/20261208_invoice_snapshot.sql dan database/migrations/20261209_invoice_snapshot_history.sql sebelum deployment. Migrasi tersebut hanya disiapkan dan belum dijalankan pada database utama.
 - scripts/backfill_invoice_snapshots.php berjalan dry-run secara default. Tinjau sumber dan perbedaan nilai, lalu gunakan --apply --approved-plan=<SHA-256-dari-dry-run> hanya setelah persetujuan eksplisit dan migrasi tersedia. Apply ke database kosans juga memerlukan --confirm-production=kosans.
 - Jangan menghapus PDF lama. scripts/reconcile_invoice_files.php hanya melaporkan file dan referensi; tidak menjalankan penghapusan.
+
+REVISI 19 - FORMAT ID DAN NOMOR INVOICE:
+- ID admin, penghuni, sewa, reservasi, keluhan, pembayaran, invoice, pesan kontak, dan pengumuman memakai sequence berformat ADM, PHN, SWA, RSV, PRB, TAG, INV, MSG, dan ANN dengan nomor berurutan minimal tiga digit.
+- `pembayaran.kode_tagihan` dipertahankan sebagai alias `id_pembayaran` (contoh TAG001). `invoice.id_invoice` memakai INV001; `kode_invoice` INC tetap sebagai kode tampilan legacy; `nomor_invoice` memakai KOS-YYYYMM-001 dan urutannya terpisah per bulan zona waktu Asia/Jakarta.
+- `database/migrations/20261209_invoice_payment_reset_and_id_rekey.php` mengunci reset transaksi percobaan dan pemetaan ulang ID. Jalankan hanya setelah restore database uji, backup/hash arsip PDF, struktur FK/trigger, mapping, dan prosedur maintenance diverifikasi.
+- ID kamar dan jenis kos tidak dimigrasikan. Sesi admin/penghuni lama memakai ID lama sehingga perlu login kembali setelah migrasi.
+- Portal penghuni menampilkan "Belum ada tagihan" saat belum ada transaksi; status yang tampil untuk transaksi tetap berasal dari database.
+- Endpoint PDF menerima `id_invoice` berformat baru `INVnnn` dan ID legacy `INVPDF-` 32 digit heksadesimal untuk invoice lama yang masih tersimpan. Dashboard mengirim `id_invoice`, bukan `nomor_invoice` atau ID pembayaran; pembuatan invoice baru tetap memakai `INVnnn`.
+
+REVISI 20 - PENGAJUAN CICILAN TAGIHAN:
+- Migration aditif `database/migrations/20261209_installment_applications.sql` menambahkan pengajuan, revisi usulan, persetujuan append-only, jadwal aktif, surat tagihan privat, dan relasi pembayaran anak. Migration ini memerlukan `kosans_id_sequence` dari migration kode berurutan dan belum dijalankan pada database mana pun.
+- Sebelum penerapan, pulihkan backup terverifikasi ke database uji terisolasi dan uji migration di sana. Jangan jalankan migration ini pada database `kosans` aktif tanpa persetujuan terpisah.
+- Penghuni mengajukan rincian nominal/tanggal; admin menyetujui, menolak, atau membuat revisi yang harus disetujui ulang penghuni. Jadwal dan Surat Tagihan Cicilan terpisah diterbitkan setelah persetujuan kedua pihak.
+- Setiap cicilan memakai record pembayaran tersendiri. Invoice pembayaran dan snapshot tetap dibuat hanya setelah admin mengonfirmasi pembayaran; tagihan induk menjadi Lunas hanya setelah seluruh cicilan diverifikasi.
+- Surat Tagihan Cicilan dan invoice disimpan di penyimpanan privat dan dilayani lewat endpoint terotorisasi masing-masing. QRIS, WhatsApp, serta alur pembayaran normal tidak diubah.

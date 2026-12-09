@@ -3,6 +3,7 @@ const nav = [
   ["beranda", "⌂", "Beranda"],
   ["kamar", "▤", "Kamar Saya"],
   ["pembayaran", "▣", "Pembayaran"],
+  ["cicilan", "◷", "Pengajuan Cicilan"],
   ["reservasi", "▦", "Reservasi"],
   ["fasilitas", "⚒", "Fasilitas"],
   ["pengumuman", "♧", "Pengumuman"],
@@ -79,6 +80,7 @@ async function postPortalAction(action, payload) {
 }
 
 let bills = [];
+let installmentApplications = [];
 let reservations = [];
 let repairs = [];
 let ann = [];
@@ -98,6 +100,7 @@ async function loadPortalData() {
       !data.profile ||
       typeof data.profile.id_customer !== "string" ||
       !Array.isArray(data.bills) ||
+      !Array.isArray(data.installment_applications) ||
       !Array.isArray(data.reservations) ||
       !Array.isArray(data.repairs) ||
       !Array.isArray(data.announcements)
@@ -116,6 +119,7 @@ async function loadPortalData() {
       )
       .join("");
     bills = data.bills;
+    installmentApplications = data.installment_applications;
     reservations = data.reservations;
     repairs = data.repairs;
     ann = data.announcements;
@@ -130,6 +134,9 @@ async function loadPortalData() {
 
 function renderPortal() {
   const unpaidBill = bills.find((b) => b.status !== "Lunas") || bills[0];
+  const unpaidBillStatus = unpaidBill?.id_pembayaran_induk === null && unpaidBill?.installment_status
+    ? unpaidBill.installment_status
+    : unpaidBill?.status;
   let sections = [];
 
   sections.push(
@@ -141,7 +148,7 @@ function renderPortal() {
     <div class="portal-stats">
       <article><small>Kamar Saya</small><b>${escapeHtml(profile.room || "Belum ditentukan")}</b><span>Kos khusus pria</span></article>
       <article><small>Tagihan berikutnya</small><b>${unpaidBill ? money(unpaidBill.amount) : "-"}</b><span>${escapeHtml(unpaidBill?.period || "Belum ada tagihan")}</span></article>
-      <article><small>Status pembayaran</small><b>${escapeHtml(unpaidBill?.status || "Belum ada tagihan")}</b><span>Periksa menu pembayaran</span></article>
+      <article><small>Status pembayaran</small><b>${escapeHtml(unpaidBillStatus || "Belum ada tagihan")}</b><span>Periksa menu pembayaran</span></article>
       <article><small>Pengajuan aktif</small><b>${reservations.filter((r) => r.status === "Menunggu").length}</b><span>Reservasi menunggu</span></article>
     </div>
     <div class="portal-dashboard-grid">
@@ -174,23 +181,71 @@ function renderPortal() {
       "Tagihan & Riwayat Pembayaran",
       panel(
         "Tagihan dan Invoice",
-        `${bills.length ? `<div class="portal-table-wrap"><table class="portal-table"><thead><tr><th>ID Tagihan</th><th>Periode</th><th>Nominal</th><th>Metode</th><th>Jatuh Tempo</th><th>Dilaporkan</th><th>Dikonfirmasi</th><th>Status</th><th>Nomor Invoice / PDF</th><th>Aksi</th></tr></thead><tbody>${bills.map((b, i) => {
+        `${bills.length ? `<div class="portal-table-wrap"><table class="portal-table"><thead><tr><th>ID Tagihan</th><th>Periode</th><th>Nominal</th><th>Metode</th><th>Jatuh Tempo</th><th>Dilaporkan</th><th>Dikonfirmasi</th><th>Status</th><th>Invoice / Surat Tagihan</th><th>Aksi</th></tr></thead><tbody>${bills.map((b, i) => {
           const invoice = b.invoice_status === "Berhasil" && b.invoice_file_available && b.invoice_id
             ? `<div class="invoice-actions"><a class="portal-btn secondary invoice-action" aria-label="Buka invoice PDF" target="_blank" rel="noopener" href="api/invoice.php?id=${encodeURIComponent(b.invoice_id)}"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20"><path d="M2.5 10s2.7-5 7.5-5 7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5Z"/><circle cx="10" cy="10" r="2.2"/></svg><span>Buka PDF</span></a><a class="portal-btn secondary invoice-action" aria-label="Unduh invoice PDF" href="api/invoice.php?id=${encodeURIComponent(b.invoice_id)}&download=1"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20"><path d="M10 2.5v9m0 0 3.5-3.5M10 11.5 6.5 8M3 13v3.5h14V13"/></svg><span>Unduh PDF</span></a></div>`
             : b.status === "Lunas"
               ? `<span class="portal-muted">${b.invoice_status === "Berhasil" ? "PDF tidak tersedia; admin perlu memulihkannya" : `PDF ${escapeHtml(b.invoice_status || "belum tersedia")}`}</span>`
               : "-";
+          const letter = b.installment_letter_status === "Berhasil" && b.installment_letter_id
+            ? `<a class="portal-btn secondary" target="_blank" rel="noopener" href="api/installment_letter.php?id=${encodeURIComponent(b.installment_letter_id)}">${escapeHtml(b.installment_letter_number || "Surat Tagihan Cicilan")}</a>`
+            : b.id_pembayaran_induk !== null
+              ? `<span class="portal-muted">Surat ${escapeHtml(b.installment_letter_status || "belum tersedia")}</span>`
+              : "";
           const statusNote = b.status === "Ditolak" && b.note
             ? `<br><small class="portal-muted">${escapeHtml(b.note)}</small>`
             : "";
-          const action = b.status === "Menunggu"
-            ? `<button class="portal-btn" onclick="pay(${i})">Bayar / Pilih Metode</button>`
+          const isOpenParent = b.id_pembayaran_induk === null &&
+            ["Menunggu admin", "Menunggu penghuni", "Aktif"].includes(b.installment_status);
+          const visibleStatus = isOpenParent ? b.installment_status : b.status;
+          const period = b.id_pembayaran_induk !== null
+            ? `${b.period || "-"} · Cicilan ${b.nomor_cicilan}`
+            : b.period || "-";
+          const action = isOpenParent
+            ? '<span class="portal-muted">Tagihan induk diproses melalui cicilan</span>'
+            : b.id_pembayaran_induk !== null && b.status === "Ditolak" && b.installment_status === "Aktif" && Number(b.latest_installment_attempt) === 1
+              ? `<button class="portal-btn" onclick="retryInstallmentPayment(${i})">Bayar Ulang Cicilan</button>`
+              : b.status === "Menunggu" && b.id_pembayaran_induk !== null && b.installment_letter_status !== "Berhasil"
+                ? '<span class="portal-muted">Menunggu Surat Tagihan Cicilan</span>'
+                : b.status === "Menunggu"
+                  ? `<button class="portal-btn" onclick="pay(${i})">Bayar / Pilih Metode</button>${b.id_pembayaran_induk === null && !b.invoice_id && Number(b.has_installments) !== 1 ? `<button class="portal-btn secondary" onclick="requestInstallment(${i})">Ajukan Cicilan</button>` : ""}`
             : b.status === "Menunggu verifikasi admin"
               ? '<span class="portal-muted">Menunggu verifikasi admin</span>'
               : "-";
-          return `<tr><td>${escapeHtml(b.display_id || "-")}</td><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.method || "-")}</td><td>${escapeHtml(b.due || "-")}</td><td>${escapeHtml(b.reported_at || "-")}</td><td>${escapeHtml(b.confirmed_at || "-")}</td><td><span class="status-pill">${escapeHtml(b.status)}</span>${statusNote}</td><td>${b.invoice_number ? `<span class="invoice-display-id">${escapeHtml(b.invoice_number)}</span><br>` : escapeHtml("-")}${invoice}</td><td>${action}</td></tr>`;
+          const documentLinks = [invoice, letter].filter(Boolean).join("<br>");
+          return `<tr><td>${escapeHtml(b.display_id || "-")}</td><td>${escapeHtml(period)}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.method || "-")}</td><td>${escapeHtml(b.due || "-")}</td><td>${escapeHtml(b.reported_at || "-")}</td><td>${escapeHtml(b.confirmed_at || "-")}</td><td><span class="status-pill">${escapeHtml(visibleStatus)}</span>${statusNote}</td><td>${b.invoice_number ? `<span class="invoice-display-id">${escapeHtml(b.invoice_number)}</span><br>` : ""}${documentLinks || "-"}</td><td>${action}</td></tr>`;
         }).join("")}</tbody></table></div>` : "Belum ada tagihan."}`,
       ),
+    ),
+  );
+
+  const installmentCards = installmentApplications.map((application, index) => {
+    const proposal = application.details.map((item) =>
+      `<li>Cicilan ${escapeHtml(item.nomor_cicilan)} · ${money(item.nominal)} · jatuh tempo ${escapeHtml(item.jatuh_tempo)}</li>`,
+    ).join("");
+    const approvals = application.approvals.map((item) =>
+      `<span class="portal-muted">${escapeHtml(item.pihak)}: ${escapeHtml(item.keputusan)}${item.catatan ? ` — ${escapeHtml(item.catatan)}` : ""}</span>`,
+    ).join("<br>");
+    const schedule = application.schedule.map((item) => {
+      const letter = item.surat_status === "Berhasil" && item.id_surat
+        ? `<a class="portal-btn secondary" target="_blank" rel="noopener" href="api/installment_letter.php?id=${encodeURIComponent(item.id_surat)}">${escapeHtml(item.nomor_surat || "Surat tagihan")}</a>`
+        : `<span class="portal-muted">Surat ${escapeHtml(item.surat_status || "belum tersedia")}</span>`;
+      return `<li>Cicilan ${escapeHtml(item.nomor_cicilan)} · ${money(item.nominal)} · ${escapeHtml(item.payment_status || "Belum dibayar")} · ${letter}</li>`;
+    }).join("");
+    const actions = application.status === "Menunggu penghuni"
+      ? `<button class="portal-btn" onclick="respondInstallment(${index}, 'setuju')">Setujui Usulan</button> <button class="portal-btn secondary" onclick="respondInstallment(${index}, 'tolak')">Tolak Usulan</button>`
+      : application.status === "Menunggu admin"
+        ? '<span class="portal-muted">Menunggu keputusan admin</span>'
+        : application.status === "Aktif"
+          ? '<span class="portal-muted">Jadwal cicilan aktif</span>'
+          : "";
+    return `<article class="portal-card"><h4>${escapeHtml(application.id_pengajuan)} · Tagihan ${escapeHtml(application.kode_tagihan)}</h4><p class="portal-muted">Total induk ${money(application.nominal_induk)} · Periode ${escapeHtml(application.periode)} · Status ${escapeHtml(application.status)}</p><p>Usulan revisi ${escapeHtml(application.nomor_revisi || "-")}:</p><ul>${proposal}</ul>${approvals ? `<p>${approvals}</p>` : ""}${schedule ? `<h4>Jadwal aktif</h4><ul>${schedule}</ul>` : ""}<div class="portal-toolbar">${actions}</div></article>`;
+  }).join("");
+  sections.push(
+    block(
+      "cicilan",
+      "Pengajuan Cicilan",
+      `${installmentCards || '<p class="portal-muted">Belum ada pengajuan cicilan.</p>'}`,
     ),
   );
 
@@ -253,6 +308,155 @@ function renderPortal() {
   $("#portalContent").innerHTML = sections.join("");
   bindPortalEvents();
 }
+
+const pendingPortalInstallmentKeys = new Map();
+function newPortalInstallmentIdempotencyKey() {
+  if (!window.crypto || typeof window.crypto.getRandomValues !== "function") {
+    throw new Error("Browser tidak mendukung kunci permintaan aman. Perbarui browser lalu coba lagi.");
+  }
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function portalInstallmentIdempotencyKey(scope, payload) {
+  const fingerprint = JSON.stringify(payload);
+  const pending = pendingPortalInstallmentKeys.get(scope);
+  if (pending && pending.fingerprint === fingerprint) return pending.key;
+  const key = newPortalInstallmentIdempotencyKey();
+  pendingPortalInstallmentKeys.set(scope, { fingerprint, key });
+  return key;
+}
+
+function clearPortalInstallmentIdempotencyKey(scope) {
+  pendingPortalInstallmentKeys.delete(scope);
+}
+
+function portalInstallmentScheduleEditor(wrap, totalAmount) {
+  const countInput = wrap.querySelector("[name=installmentCount]");
+  const rows = wrap.querySelector("[data-installment-rows]");
+  const render = () => {
+    const count = Math.max(2, Math.min(24, Number(countInput.value) || 2));
+    countInput.value = String(count);
+    const base = Math.floor(totalAmount / count);
+    rows.innerHTML = Array.from({ length: count }, (_, index) => {
+      const amount = index === count - 1
+        ? totalAmount - base * (count - 1)
+        : base;
+      return `<div class="portal-card" style="margin:10px 0;padding:12px;"><b>Cicilan ${index + 1}</b><label>Nominal (Rp)<input data-installment-amount type="number" min="1" step="1" value="${escapeHtml(amount)}" required></label><label>Tanggal pembayaran yang diusulkan<input data-installment-due type="date" required></label></div>`;
+    }).join("");
+  };
+  countInput.addEventListener("change", render);
+  render();
+}
+
+window.requestInstallment = (billIndex) => {
+  const bill = bills[billIndex];
+  if (
+    !bill ||
+    bill.status !== "Menunggu" ||
+    bill.id_pembayaran_induk !== null ||
+    bill.invoice_id ||
+    Number(bill.has_installments) === 1 ||
+    bill.installment_status
+  ) {
+    toast("Tagihan ini tidak memenuhi syarat pengajuan cicilan.");
+    return;
+  }
+  if (Number(bill.amount) < 2) {
+    toast("Nominal tagihan terlalu kecil untuk dibagi menjadi beberapa cicilan.");
+    return;
+  }
+
+  const wrap = document.createElement("div");
+  wrap.className = "portal-modal";
+  const maxCount = Math.min(24, Number(bill.amount));
+  wrap.innerHTML = `<div class="portal-modal-box"><h2>Ajukan Cicilan Tagihan</h2><p class="portal-muted">Total tagihan ${escapeHtml(bill.display_id || "-")} · ${money(bill.amount)}. Jumlah nominal semua cicilan harus sama dengan total ini. Tanggal harus berurutan dan tidak di masa lalu.</p><form class="portal-form"><label>Jumlah cicilan (2–${maxCount})<input name="installmentCount" type="number" min="2" max="${maxCount}" value="2" required></label><div data-installment-rows></div><div class="portal-modal-actions"><button type="submit" class="portal-btn">Kirim Pengajuan</button><button type="button" class="portal-btn secondary" data-close>Batal</button></div></form></div>`;
+  document.body.append(wrap);
+  const close = () => wrap.remove();
+  wrap.querySelector("[data-close]").onclick = close;
+  wrap.addEventListener("click", (event) => {
+    if (event.target === wrap) close();
+  });
+  portalInstallmentScheduleEditor(wrap, Number(bill.amount));
+  wrap.querySelector("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const amounts = [...wrap.querySelectorAll("[data-installment-amount]")];
+    const dates = [...wrap.querySelectorAll("[data-installment-due]")];
+    const schedule = amounts.map((input, index) => ({
+      amount: input.value,
+      due: dates[index]?.value || "",
+    }));
+    const button = wrap.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const payload = { id: bill.id, schedule };
+      const scope = `request:${bill.id}`;
+      const result = await postPortalAction("request_installment", {
+        ...payload,
+        idempotencyKey: portalInstallmentIdempotencyKey(scope, payload),
+      });
+      clearPortalInstallmentIdempotencyKey(scope);
+      toast(result.message || "Pengajuan cicilan berhasil dikirim.");
+      close();
+      await loadPortalData();
+    } catch (error) {
+      button.disabled = false;
+      if (!authRedirectStarted) {
+        toast(error instanceof Error ? error.message : "Pengajuan cicilan gagal.");
+      }
+    }
+  });
+};
+
+window.respondInstallment = async (index, decision) => {
+  const application = installmentApplications[index];
+  if (!application || !["setuju", "tolak"].includes(decision)) return;
+  if (decision === "tolak" && !confirm("Tolak usulan revisi cicilan dari admin?")) return;
+  if (decision === "setuju" && !confirm("Setujui seluruh nominal dan tanggal pada usulan cicilan ini?")) return;
+  try {
+    const payload = {
+      id_pengajuan: application.id_pengajuan,
+      id_usulan: application.id_usulan,
+      decision,
+    };
+    const scope = `respond:${application.id_pengajuan}:${application.id_usulan}:${decision}`;
+    const result = await postPortalAction("respond_installment", {
+      ...payload,
+      idempotencyKey: portalInstallmentIdempotencyKey(scope, payload),
+    });
+    clearPortalInstallmentIdempotencyKey(scope);
+    toast(result.message || "Keputusan cicilan berhasil dicatat.");
+    await loadPortalData();
+  } catch (error) {
+    if (!authRedirectStarted) {
+      toast(error instanceof Error ? error.message : "Keputusan cicilan gagal.");
+    }
+  }
+};
+
+window.retryInstallmentPayment = async (billIndex) => {
+  const bill = bills[billIndex];
+  if (!bill || bill.status !== "Ditolak" || bill.id_pembayaran_induk === null) return;
+  try {
+    const payload = { id: bill.id };
+    const scope = `retry_payment:${bill.id}`;
+    const result = await postPortalAction("retry_installment_payment", {
+      ...payload,
+      idempotencyKey: portalInstallmentIdempotencyKey(scope, payload),
+    });
+    clearPortalInstallmentIdempotencyKey(scope);
+    toast(result.message || "Pembayaran ulang siap dilakukan.");
+    await loadPortalData();
+  } catch (error) {
+    if (!authRedirectStarted) {
+      toast(error instanceof Error ? error.message : "Pembayaran ulang gagal.");
+    }
+  }
+};
 
 window.pay = async (i) => {
   const bill = bills[i];
@@ -386,7 +590,15 @@ window.pay = async (i) => {
     if (!button) return;
     button.disabled = true;
     try {
-      await postPortalAction("pay_bill", { id: bill.id });
+      const paymentPayload = { id: bill.id };
+      if (bill.id_pembayaran_induk !== null) {
+        const scope = `report_payment:${bill.id}`;
+        paymentPayload.idempotencyKey = portalInstallmentIdempotencyKey(scope, paymentPayload);
+        await postPortalAction("pay_bill", paymentPayload);
+        clearPortalInstallmentIdempotencyKey(scope);
+      } else {
+        await postPortalAction("pay_bill", paymentPayload);
+      }
       close();
       toast("Konfirmasi pembayaran dicatat. Menunggu verifikasi admin.");
       await loadPortalData();

@@ -15,13 +15,21 @@ if (!in_array($role, ['admin', 'tenant'], true) || !is_string($userId) || $userI
 kosans_require_role($role);
 
 $invoiceId = $_GET['id'] ?? null;
-if (!is_string($invoiceId) || !preg_match('/^INV[0-9]{3,}$/D', $invoiceId)) {
+if (!invoice_id_is_valid($invoiceId)) {
     admin_error(400, "ID invoice tidak valid.");
 }
 
 try {
+    $installmentParentField = installment_schema_is_available($pdo)
+        ? 'p.id_pembayaran_induk'
+        : 'NULL';
     $sql = "
-        SELECT i.id_invoice, i.file_pdf, i.nomor_invoice
+        SELECT
+            i.id_invoice,
+            i.file_pdf,
+            i.nomor_invoice,
+            i.status_penerbitan,
+            $installmentParentField AS installment_parent_id
         FROM invoice i
         JOIN pembayaran p ON i.id_pembayaran = p.id_pembayaran
     ";
@@ -48,6 +56,28 @@ try {
     $invoice = $query->fetch();
     if (!$invoice) {
         admin_error(404, "Invoice tidak ditemukan atau belum tersedia.");
+    }
+
+    if (
+        $invoice['installment_parent_id'] !== null &&
+        invoice_pdf_latest_template_version($pdo, $invoice['id_invoice']) !==
+            invoice_pdf_template_version_for($invoice['installment_parent_id'])
+    ) {
+        $result = admin_generate_invoice_pdf($pdo, $invoice['id_invoice']);
+        if (($result['invoiceStatus'] ?? null) !== 'Berhasil') {
+            admin_error(503, 'PDF bukti cicilan terbaru belum dapat dibuat. Silakan coba kembali.');
+        }
+
+        $query->execute($params);
+        $invoice = $query->fetch();
+        if (
+            !$invoice ||
+            $invoice['status_penerbitan'] !== 'Berhasil' ||
+            invoice_pdf_latest_template_version($pdo, $invoice['id_invoice']) !==
+                invoice_pdf_template_version_for($invoice['installment_parent_id'])
+        ) {
+            admin_error(503, 'PDF bukti cicilan terbaru belum tersedia. Silakan coba kembali.');
+        }
     }
 
     $filePath = invoice_private_file($invoice['file_pdf']);

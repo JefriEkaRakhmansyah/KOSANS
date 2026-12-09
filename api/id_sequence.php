@@ -11,6 +11,7 @@ function kosans_allocate_id(PDO $pdo, $sequenceName)
         'tagihan' => 'TAG',
         'invoice_pk' => 'INV',
         'invoice' => 'INC',
+        'cicilan_pengajuan' => 'CIC',
         'pesan_kontak' => 'MSG',
         'pengumuman' => 'ANN'
     ];
@@ -34,6 +35,18 @@ function kosans_allocate_monthly_invoice_number(PDO $pdo)
     );
 }
 
+function kosans_allocate_monthly_installment_letter_number(PDO $pdo)
+{
+    $timezone = new DateTimeZone('Asia/Jakarta');
+    $month = (new DateTimeImmutable('now', $timezone))->format('Ym');
+
+    return kosans_allocate_sequence_code(
+        $pdo,
+        'cicilan_letter_no_' . $month,
+        'SKC-' . $month . '-'
+    );
+}
+
 function kosans_allocate_sequence_code(PDO $pdo, $sequenceName, $prefix)
 {
     $prefixes = [
@@ -45,6 +58,7 @@ function kosans_allocate_sequence_code(PDO $pdo, $sequenceName, $prefix)
         'tagihan' => 'TAG',
         'invoice_pk' => 'INV',
         'invoice' => 'INC',
+        'cicilan_pengajuan' => 'CIC',
         'pesan_kontak' => 'MSG',
         'pengumuman' => 'ANN'
     ];
@@ -53,11 +67,17 @@ function kosans_allocate_sequence_code(PDO $pdo, $sequenceName, $prefix)
         if ($prefixes[$sequenceName] !== $prefix) {
             throw new InvalidArgumentException('Prefix ID berurutan tidak valid.');
         }
-    } elseif (
-        !preg_match('/^invoice_no_([0-9]{6})$/D', $sequenceName, $matches) ||
-        $prefix !== 'KOS-' . $matches[1] . '-'
-    ) {
-        throw new InvalidArgumentException('Sequence nomor invoice tidak valid.');
+    } else {
+        if (preg_match('/^invoice_no_([0-9]{6})$/D', $sequenceName, $matches)) {
+            $expectedPrefix = 'KOS-' . $matches[1] . '-';
+        } elseif (preg_match('/^cicilan_letter_no_([0-9]{6})$/D', $sequenceName, $matches)) {
+            $expectedPrefix = 'SKC-' . $matches[1] . '-';
+        } else {
+            throw new InvalidArgumentException('Sequence nomor dokumen tidak valid.');
+        }
+        if ($prefix !== $expectedPrefix) {
+            throw new InvalidArgumentException('Prefix sequence nomor dokumen tidak valid.');
+        }
     }
 
     $statement = $pdo->prepare("

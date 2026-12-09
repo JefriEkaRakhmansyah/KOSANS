@@ -42,6 +42,7 @@ $("#portalNav").innerHTML = nav
 let residents = [];
 let rooms = [];
 let bills = [];
+let installmentApplications = [];
 let reservations = [];
 const pendingReservationActions = new Set();
 let repairs = [];
@@ -129,6 +130,7 @@ async function loadAdminData() {
         "rooms",
         "residents",
         "bills",
+        "installment_applications",
         "reservations",
         "repairs",
         "announcements",
@@ -141,6 +143,7 @@ async function loadAdminData() {
     rooms = data.rooms;
     residents = data.residents;
     bills = data.bills;
+    installmentApplications = data.installment_applications;
     reservations = data.reservations;
     repairs = data.repairs;
     ann = data.announcements;
@@ -187,7 +190,9 @@ function renderAdminDashboard() {
   const paymentRows = bills
     .map((b, i) => {
       const awaitingReview = ["Menunggu", "Menunggu verifikasi admin"].includes(b.status);
-      const action = awaitingReview
+      const action = b.id_pembayaran_induk === null && (Number(b.has_installments) === 1 || b.installment_status)
+        ? "-"
+        : awaitingReview
         ? `${btn("Konfirmasi Lunas", "confirmPayment:" + i)} ${btn("Tolak", "rejectPayment:" + i, "danger")}`
         : b.status === "Lunas" && b.invoice_id && (b.invoice_status !== "Berhasil" || !b.invoice_file_available)
           ? btn(b.invoice_status === "Berhasil" ? "Pulihkan PDF" : b.invoice_status === "Gagal" ? "Coba Terbitkan Ulang" : "Terbitkan Invoice", "retryInvoice:" + i, "secondary")
@@ -195,26 +200,109 @@ function renderAdminDashboard() {
       const note = b.status === "Ditolak" && b.note
         ? `<br><small class="portal-muted">${escapeHtml(b.note)}</small>`
         : "";
-      return `<tr><td>${escapeHtml(b.name)}</td><td>${escapeHtml(b.room)}</td><td>${escapeHtml(b.display_id || "-")}</td><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.method || "-")}</td><td>${escapeHtml(b.reported_at || "-")}</td><td>${escapeHtml(b.confirmed_at || "-")}</td><td><span class="status-pill">${escapeHtml(b.status)}</span>${note}</td><td>${escapeHtml(b.invoice_status || "-")}</td><td>${action}</td></tr>`;
+      const installmentSummary = b.id_pembayaran_induk === null && b.installment_application_id
+        ? `<br><small class="portal-muted">Pengajuan cicilan: ${escapeHtml(b.installment_status || "Status tidak tersedia")} · <a href="#installment-application-${escapeHtml(b.installment_application_id)}">Lihat ${escapeHtml(b.installment_application_id)}</a></small>`
+        : "";
+      const period = b.id_pembayaran_induk !== null
+        ? `${b.period || "-"} · Cicilan ${b.nomor_cicilan}`
+        : b.period || "-";
+      return `<tr><td>${escapeHtml(b.name)}</td><td>${escapeHtml(b.room)}</td><td>${escapeHtml(b.display_id || "-")}</td><td>${escapeHtml(period)}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.method || "-")}</td><td>${escapeHtml(b.reported_at || "-")}</td><td>${escapeHtml(b.confirmed_at || "-")}</td><td><span class="status-pill">${escapeHtml(b.status)}</span>${note}${installmentSummary}</td><td>${escapeHtml(b.invoice_status || "-")}</td><td>${action}</td></tr>`;
     })
     .join("");
   const invoiceRows = bills
-    .filter((b) => b.invoice_id || b.status === "Lunas")
-    .map((b, i) => {
+    .map((bill, index) => ({ bill, index }))
+    .filter(({ bill }) => Number(bill.has_installments) !== 1 && (bill.invoice_id || bill.status === "Lunas"))
+    .map(({ bill: b, index }) => {
       const invoiceLinks = b.invoice_status === "Berhasil" && b.invoice_file_available && b.invoice_id
         ? `<div class="invoice-actions"><a class="portal-btn secondary invoice-action" aria-label="Buka invoice PDF" target="_blank" rel="noopener" href="api/invoice.php?id=${encodeURIComponent(b.invoice_id)}"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20"><path d="M2.5 10s2.7-5 7.5-5 7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5Z"/><circle cx="10" cy="10" r="2.2"/></svg><span>Buka PDF</span></a><a class="portal-btn secondary invoice-action" aria-label="Unduh invoice PDF" href="api/invoice.php?id=${encodeURIComponent(b.invoice_id)}&download=1"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20"><path d="M10 2.5v9m0 0 3.5-3.5M10 11.5 6.5 8M3 13v3.5h14V13"/></svg><span>Unduh PDF</span></a></div>`
         : `<span class="portal-muted">${b.invoice_status === "Berhasil" ? "PDF hilang atau rusak" : escapeHtml(b.invoice_status || "Belum tersedia")}</span>`;
+      const snapshotStatus = b.invoice_snapshot_status
+        ? `<span class="portal-muted">${escapeHtml(b.invoice_snapshot_status)}</span>`
+        : '<span class="portal-muted">Belum tersedia</span>';
       const correctionAction = b.invoice_snapshot_status === "Tidak lengkap"
-        ? btn("Koreksi Snapshot", "correctSnapshot:" + i, "secondary")
-        : "";
+        ? `${snapshotStatus}<br>${btn("Koreksi Snapshot", "correctSnapshot:" + index, "secondary")}`
+        : snapshotStatus;
       return `<tr><td>${escapeHtml(b.name)}</td><td>${escapeHtml(b.room)}</td><td>${escapeHtml(b.display_id || "-")}</td><td>${escapeHtml(b.invoice_number || "-")}</td><td>${escapeHtml(b.period || "-")}</td><td>${money(b.amount)}</td><td>${escapeHtml(b.method || "-")}</td><td>${escapeHtml(b.confirmed_at || "-")}</td><td>${invoiceLinks}</td><td>${correctionAction}</td></tr>`;
     })
     .join("");
+  const installmentRows = installmentApplications.map((application, index) => {
+    const details = Array.isArray(application.details) ? application.details : [];
+    const schedule = Array.isArray(application.schedule) ? application.schedule : [];
+    const approvals = Array.isArray(application.approvals) ? application.approvals : [];
+    const statusVariants = {
+      "Menunggu admin": "pending",
+      "Menunggu penghuni": "pending",
+      Aktif: "active",
+      Ditolak: "rejected",
+      Selesai: "complete",
+    };
+    const statusVariant = statusVariants[application.status] || "neutral";
+    const scheduleByNumber = new Map(
+      schedule.map((item) => [String(item.nomor_cicilan), item]),
+    );
+    const summaryItem = (label, value, className = "") =>
+      value !== null && value !== undefined && value !== ""
+        ? `<div class="installment-summary-item ${className}"><small>${escapeHtml(label)}</small><strong>${escapeHtml(value)}</strong></div>`
+        : "";
+    const scheduleRows = details.map((item) => {
+      const activeItem = scheduleByNumber.get(String(item.nomor_cicilan));
+      const paymentStatus = activeItem
+        ? activeItem.payment_status || "Belum dibayar"
+        : "Belum aktif";
+      const paymentCode = activeItem?.payment_code || activeItem?.payment_id;
+      const paymentLink = paymentCode
+        ? `<strong>${escapeHtml(paymentCode)}</strong>`
+        : '<span class="portal-muted">Belum dibuat</span>';
+      const letterLink = activeItem
+        ? activeItem.surat_status === "Berhasil" && activeItem.id_surat
+          ? `<a class="portal-btn secondary installment-letter-link" target="_blank" rel="noopener" href="api/installment_letter.php?id=${encodeURIComponent(activeItem.id_surat)}">${escapeHtml(activeItem.nomor_surat || "Buka surat")}</a>`
+          : `<small class="portal-muted">Surat ${escapeHtml(activeItem.surat_status || "belum tersedia")}</small>`
+        : "";
+      return `<tr><td>${escapeHtml(item.nomor_cicilan)}</td><td>${money(item.nominal)}</td><td>${escapeHtml(item.jatuh_tempo)}</td><td><span class="installment-payment-badge">${escapeHtml(paymentStatus)}</span></td><td><div class="installment-payment-reference">${paymentLink}${letterLink}</div></td></tr>`;
+    }).join("");
+    const approvalByParty = new Map(approvals.map((item) => [item.pihak, item]));
+    const approvalBadge = (party, label) => {
+      const approval = approvalByParty.get(party);
+      const decision = approval?.keputusan;
+      const decisionLabel = decision === "setuju"
+        ? "Disetujui"
+        : decision === "tolak"
+          ? "Ditolak"
+          : "Menunggu";
+      const decisionClass = decision === "setuju"
+        ? "approved"
+        : decision === "tolak"
+          ? "rejected"
+          : "pending";
+      return `<div class="installment-approval-item"><span>${label}</span><span class="installment-status-badge ${decisionClass}">${decisionLabel}</span>${approval?.catatan ? `<small>${escapeHtml(approval.catatan)}</small>` : ""}</div>`;
+    };
+    const actionButtons = application.status === "Menunggu admin"
+      ? `${btn("Setujui", "approveInstallment:" + index)} ${btn("Ubah Usulan", "reviseInstallment:" + index, "secondary")} ${btn("Tolak", "rejectInstallment:" + index, "danger")}`
+      : application.status === "Aktif" && schedule.some((item) => item.surat_status !== "Berhasil")
+        ? btn("Coba Terbitkan Surat", "retryInstallmentLetters:" + index, "secondary")
+        : "";
+    const room = application.no_kamar
+      ? `<span class="installment-room">Kamar ${escapeHtml(application.no_kamar)}</span>`
+      : "";
+    const submittedBy = application.dibuat_oleh === "admin"
+      ? "Admin"
+      : application.dibuat_oleh === "penghuni"
+        ? "Penghuni"
+        : "";
+    const revision = application.nomor_revisi
+      ? `<span class="installment-revision">Usulan revisi ${escapeHtml(application.nomor_revisi)}${submittedBy ? ` · diajukan ${submittedBy}` : ""}</span>`
+      : "";
+    const proposalSection = `<section class="installment-card-section"><div class="installment-section-heading"><h5>Rincian usulan</h5>${revision}</div>${scheduleRows ? `<div class="installment-schedule-wrap"><table class="portal-table installment-schedule-table"><thead><tr><th>Nomor cicilan</th><th>Nominal</th><th>Jatuh tempo</th><th>Status pembayaran</th><th>ID tagihan cicilan</th></tr></thead><tbody>${scheduleRows}</tbody></table></div>` : '<p class="portal-muted installment-empty-note">Rincian jadwal belum tersedia.</p>'}</section>`;
+    const actionSection = actionButtons
+      ? `<div class="installment-admin-actions"><small>Aksi admin</small><div>${actionButtons}</div></div>`
+      : "";
+    return `<article class="portal-card installment-application-card" id="installment-application-${escapeHtml(application.id_pengajuan)}"><header class="installment-card-header"><div class="installment-card-identity"><small>Pengajuan ${escapeHtml(application.id_pengajuan)}</small><h4>${escapeHtml(application.nama_penghuni)}</h4>${room}</div><span class="installment-status-badge ${statusVariant}">${escapeHtml(application.status)}</span></header><div class="installment-summary">${summaryItem("Tagihan induk", application.kode_tagihan)}${summaryItem("Periode", application.periode)}${summaryItem("Total nominal", money(application.nominal_induk), "total")}</div>${proposalSection}<section class="installment-card-section"><div class="installment-section-heading"><h5>Persetujuan</h5></div><div class="installment-approval-grid">${approvalBadge("penghuni", "Penghuni")}${approvalBadge("admin", "Admin")}</div></section>${actionSection}</article>`;
+  }).join("");
   sections.push(
     block(
       "pembayaran",
       "Pembayaran & Invoice",
-      `<div class="portal-stats"><article><small>Total tagihan</small><b>${bills.length}</b><span>Seluruh tagihan tercatat</span></article><article><small>Menunggu verifikasi</small><b>${bills.filter((b) => ["Menunggu", "Menunggu verifikasi admin"].includes(b.status)).length}</b><span>Perlu diperiksa</span></article><article><small>Sudah lunas</small><b>${bills.filter((b) => b.status === "Lunas").length}</b><span>Pembayaran terverifikasi</span></article><article><small>Ditolak</small><b>${bills.filter((b) => b.status === "Ditolak").length}</b><span>Alasan tersedia</span></article></div><div class="portal-card"><h3>Pengingat Tagihan untuk Admin</h3><p class="portal-muted">Tagihan belum lunas yang jatuh tempo dalam 7 hari atau sudah terlambat akan muncul di sini.</p>${dueAlerts.length ? dueAlerts.map((b) => `<div class="portal-ann"><b>${escapeHtml(b.name)} · ${escapeHtml(b.room)}</b><p>${money(b.amount)} · Jatuh tempo ${escapeHtml(b.due)}</p><span class="status-pill">${escapeHtml(dueInfo(b))}</span></div>`).join("") : '<p class="portal-muted">Tidak ada tagihan yang perlu segera ditindaklanjuti.</p>'}</div><div class="portal-toolbar">${btn("+ Buat Invoice / Tagihan", "addBill")} ${btn("Ekspor CSV", "exportBills", "secondary")}</div>${table(["Penghuni", "Kamar", "ID Tagihan", "Periode", "Nominal", "Metode", "Dilaporkan", "Dikonfirmasi", "Status / Catatan", "Status Invoice", "Aksi"], paymentRows)}<div class="portal-card"><h3>Riwayat Invoice</h3><div class="portal-toolbar"><input id="invoiceSearch" placeholder="Cari nama penghuni, ID tagihan, atau invoice..."></div>${table(["Penghuni", "Kamar", "ID Tagihan", "Nomor Invoice", "Periode", "Nominal", "Metode", "Tanggal Konfirmasi", "PDF", "Snapshot"], invoiceRows)}</div>`,
+      `<div class="portal-stats"><article><small>Total tagihan</small><b>${bills.length}</b><span>Seluruh tagihan tercatat</span></article><article><small>Menunggu verifikasi</small><b>${bills.filter((b) => ["Menunggu", "Menunggu verifikasi admin"].includes(b.status)).length}</b><span>Perlu diperiksa</span></article><article><small>Sudah lunas</small><b>${bills.filter((b) => b.status === "Lunas").length}</b><span>Pembayaran terverifikasi</span></article><article><small>Ditolak</small><b>${bills.filter((b) => b.status === "Ditolak").length}</b><span>Alasan tersedia</span></article></div><div class="portal-card"><h3>Pengingat Tagihan untuk Admin</h3><p class="portal-muted">Tagihan belum lunas yang jatuh tempo dalam 7 hari atau sudah terlambat akan muncul di sini.</p>${dueAlerts.length ? dueAlerts.map((b) => `<div class="portal-ann"><b>${escapeHtml(b.name)} · ${escapeHtml(b.room)}</b><p>${money(b.amount)} · Jatuh tempo ${escapeHtml(b.due)}</p><span class="status-pill">${escapeHtml(dueInfo(b))}</span></div>`).join("") : '<p class="portal-muted">Tidak ada tagihan yang perlu segera ditindaklanjuti.</p>'}</div><div class="portal-toolbar">${btn("+ Buat Invoice / Tagihan", "addBill")} ${btn("Ekspor CSV", "exportBills", "secondary")}</div>${table(["Penghuni", "Kamar", "ID Tagihan", "Periode", "Nominal", "Metode", "Dilaporkan", "Dikonfirmasi", "Status / Catatan", "Status Invoice", "Aksi"], paymentRows)}<div class="portal-card"><h3>Riwayat Invoice</h3><div class="portal-toolbar"><input id="invoiceSearch" placeholder="Cari nama penghuni, ID tagihan, atau invoice..."></div>${table(["Penghuni", "Kamar", "ID Tagihan", "Nomor Invoice", "Periode", "Nominal", "Metode", "Tanggal Konfirmasi", "PDF", "Snapshot"], invoiceRows)}</div><div class="portal-card"><h3>Pengajuan Cicilan Tagihan</h3>${installmentRows || '<p class="portal-muted">Belum ada pengajuan cicilan.</p>'}</div>`,
     ),
   );
 
@@ -560,6 +648,62 @@ function modal(title, fields, callback) {
       toast(error instanceof Error ? error.message : "Permintaan gagal diproses.");
     }
   };
+  return wrap;
+}
+
+const pendingInstallmentKeys = new Map();
+function newInstallmentIdempotencyKey() {
+  if (!window.crypto || typeof window.crypto.getRandomValues !== "function") {
+    throw new Error("Browser tidak mendukung kunci permintaan aman. Perbarui browser lalu coba lagi.");
+  }
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function installmentIdempotencyKey(scope, payload) {
+  const fingerprint = JSON.stringify(payload);
+  const pending = pendingInstallmentKeys.get(scope);
+  if (pending && pending.fingerprint === fingerprint) return pending.key;
+  const key = newInstallmentIdempotencyKey();
+  pendingInstallmentKeys.set(scope, { fingerprint, key });
+  return key;
+}
+
+function clearInstallmentIdempotencyKey(scope) {
+  pendingInstallmentKeys.delete(scope);
+}
+
+function bindInstallmentScheduleEditor(wrap, totalAmount, initial = []) {
+  const countInput = wrap.querySelector("[name=installmentCount]");
+  const rows = wrap.querySelector("[data-installment-rows]");
+  if (!countInput || !rows) return;
+
+  const render = () => {
+    const count = Math.max(2, Math.min(24, Number(countInput.value) || 2));
+    countInput.value = String(count);
+    const base = Math.floor(totalAmount / count);
+    rows.innerHTML = Array.from({ length: count }, (_, index) => {
+      const current = initial.length === count ? initial[index] : null;
+      const amount = current?.nominal ?? current?.amount ??
+        (index === count - 1 ? totalAmount - base * (count - 1) : base);
+      return `<div class="portal-card" style="margin:10px 0;padding:12px;"><b>Cicilan ${index + 1}</b><label>Nominal (Rp)<input data-installment-amount type="number" min="1" step="1" value="${escapeHtml(amount)}" required></label><label>Tanggal pembayaran yang diusulkan<input data-installment-due type="date" value="${escapeHtml(current?.due || current?.jatuh_tempo || "")}" required></label></div>`;
+    }).join("");
+  };
+  countInput.addEventListener("change", render);
+  render();
+}
+
+function readInstallmentSchedule(wrap) {
+  const amounts = [...wrap.querySelectorAll("[data-installment-amount]")];
+  const dates = [...wrap.querySelectorAll("[data-installment-due]")];
+  return amounts.map((input, index) => ({
+    amount: input.value,
+    due: dates[index]?.value || "",
+  }));
 }
 
 document.addEventListener("click", async (e) => {
@@ -798,6 +942,80 @@ document.addEventListener("click", async (e) => {
         return true;
       },
     );
+  }
+
+  if (
+    ["approveInstallment", "rejectInstallment", "reviseInstallment", "retryInstallmentLetters"].includes(act)
+  ) {
+    const application = installmentApplications[Number(param)];
+    if (!application) {
+      toast("Data pengajuan cicilan tidak ditemukan. Muat ulang dashboard.");
+      return;
+    }
+
+    const submitDecision = async (action, extra = {}) => {
+      const payload = {
+        id_pengajuan: application.id_pengajuan,
+        id_usulan: application.id_usulan,
+        ...extra,
+      };
+      const scope = `${action}:${application.id_pengajuan}:${application.id_usulan}`;
+      const result = await postJSON(`api/admin.php?action=${action}`, {
+        ...payload,
+        idempotencyKey: installmentIdempotencyKey(scope, payload),
+      });
+      clearInstallmentIdempotencyKey(scope);
+      toast(result.message || "Keputusan cicilan berhasil disimpan.");
+      await loadAdminData();
+    };
+
+    if (act === "approveInstallment") {
+      if (confirm(`Setujui usulan cicilan ${application.id_pengajuan} tanpa perubahan?`)) {
+        await submitDecision("approve_installment");
+      }
+      return;
+    }
+
+    if (act === "rejectInstallment") {
+      modal(
+        "Tolak Pengajuan Cicilan",
+        `<p class="portal-muted">${escapeHtml(application.nama_penghuni)} · ${escapeHtml(application.id_pengajuan)}</p><label>Alasan penolakan<textarea name="reason" maxlength="1000" required></textarea></label>`,
+        async (form) => {
+          await submitDecision("reject_installment", {
+            reason: new FormData(form).get("reason"),
+          });
+          return true;
+        },
+      );
+      return;
+    }
+
+    if (act === "reviseInstallment") {
+      const wrap = modal(
+        "Ubah Usulan Cicilan",
+        `<p class="portal-muted">Penghuni wajib menyetujui ulang seluruh rincian usulan baru.</p><label>Jumlah cicilan<input name="installmentCount" type="number" min="2" max="24" value="${escapeHtml(application.details.length)}" required></label><div data-installment-rows></div>`,
+        async (form) => {
+          const schedule = readInstallmentSchedule(form);
+          await submitDecision("revise_installment", { schedule });
+          return true;
+        },
+      );
+      bindInstallmentScheduleEditor(wrap, Number(application.nominal_induk), application.details);
+      return;
+    }
+
+    if (act === "retryInstallmentLetters") {
+      const payload = { id_pengajuan: application.id_pengajuan };
+      const scope = `retry_letters:${application.id_pengajuan}`;
+      const result = await postJSON("api/admin.php?action=retry_installment_letters", {
+        ...payload,
+        idempotencyKey: installmentIdempotencyKey(scope, payload),
+      });
+      clearInstallmentIdempotencyKey(scope);
+      toast(result.message || "Status penerbitan surat diperbarui.");
+      await loadAdminData();
+      return;
+    }
   }
 
   if (act === "addBill") {

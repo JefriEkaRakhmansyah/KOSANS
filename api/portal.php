@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/invoice_service.php';
+require_once __DIR__ . '/installment_service.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
@@ -48,6 +49,60 @@ if ($method === 'GET' && $action === 'init') {
     }
 
     // Ambil tagihan (pembayaran) milik penghuni ini
+    $installmentSchemaAvailable = installment_schema_is_available($pdo);
+    $installmentBillFields = $installmentSchemaAvailable
+        ? "
+            p.id_pembayaran_induk,
+            p.nomor_cicilan,
+            p.percobaan_cicilan,
+            CASE
+                WHEN p.id_pembayaran_induk IS NOT NULL AND p.percobaan_cicilan = (
+                    SELECT MAX(latest_attempt.percobaan_cicilan)
+                    FROM pembayaran latest_attempt
+                    WHERE latest_attempt.id_pembayaran_induk = p.id_pembayaran_induk
+                      AND latest_attempt.nomor_cicilan = p.nomor_cicilan
+                ) THEN 1
+                ELSE 0
+            END AS latest_installment_attempt,
+            CASE
+                WHEN p.id_pembayaran_induk IS NULL THEN parent_ca.status
+                ELSE child_ca.status
+            END AS installment_status,
+            EXISTS (
+                SELECT 1
+                FROM cicilan_jadwal completed_j
+                WHERE completed_j.id_pembayaran_induk = p.id_pembayaran
+            ) AS has_installments,
+            st.id_surat AS installment_letter_id,
+            st.nomor_surat AS installment_letter_number,
+            st.status_penerbitan AS installment_letter_status
+        "
+        : "
+            NULL AS id_pembayaran_induk,
+            NULL AS nomor_cicilan,
+            NULL AS percobaan_cicilan,
+            0 AS latest_installment_attempt,
+            NULL AS installment_status,
+            0 AS has_installments,
+            NULL AS installment_letter_id,
+            NULL AS installment_letter_number,
+            NULL AS installment_letter_status
+        ";
+    $installmentBillJoins = $installmentSchemaAvailable
+        ? "
+            LEFT JOIN cicilan_pengajuan parent_ca
+                ON parent_ca.id_pembayaran_induk = p.id_pembayaran
+               AND parent_ca.status IN ('Menunggu admin', 'Menunggu penghuni', 'Aktif')
+            LEFT JOIN cicilan_pengajuan child_ca
+                ON child_ca.id_pembayaran_induk = p.id_pembayaran_induk
+               AND child_ca.status IN ('Aktif', 'Selesai')
+            LEFT JOIN cicilan_jadwal cj
+                ON cj.id_pembayaran_induk = p.id_pembayaran_induk
+               AND cj.nomor_cicilan = p.nomor_cicilan
+            LEFT JOIN surat_tagihan_cicilan st ON st.id_jadwal = cj.id_jadwal
+        "
+        : '';
+
     $stmtBills = $pdo->prepare("
         SELECT
             p.id_pembayaran AS id,
@@ -65,11 +120,13 @@ if ($method === 'GET' && $action === 'init') {
             i.kode_invoice AS display_invoice_id,
             i.nomor_invoice AS invoice_number,
             i.status_penerbitan AS invoice_status,
-            i.file_pdf AS invoice_file_pdf
+            i.file_pdf AS invoice_file_pdf,
+            $installmentBillFields
         FROM pembayaran p
         JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
         JOIN kamar k ON ds.id_kamar = k.id_kamar
         LEFT JOIN invoice i ON i.id_pembayaran = p.id_pembayaran
+        $installmentBillJoins
         WHERE ds.id_customer = ?
         ORDER BY p.created_at DESC
     ");
@@ -85,6 +142,9 @@ if ($method === 'GET' && $action === 'init') {
         );
     }
     unset($bill);
+    $installmentApplications = $installmentSchemaAvailable
+        ? installment_application_data($pdo, $idCust)
+        : [];
 
     // Ambil riwayat reservasi milik penghuni ini
     $stmtRes = $pdo->prepare("
@@ -117,6 +177,7 @@ if ($method === 'GET' && $action === 'init') {
         "success" => true,
         "profile" => $profile,
         "bills" => $bills,
+        "installment_applications" => $installmentApplications,
         "reservations" => $reservations,
         "repairs" => $repairs,
         "announcements" => $announcements
@@ -127,6 +188,17 @@ if ($method === 'GET' && $action === 'init') {
 // 2. AKSI PENGHUNI (POST)
 if ($method === 'POST') {
     $d = json_decode(file_get_contents("php://input"), true) ?? [];
+    if (
+        in_array($action, ['request_installment', 'respond_installment', 'retry_installment_payment'], true) &&
+        !installment_schema_is_available($pdo)
+    ) {
+        http_response_code(503);
+        echo json_encode([
+            "success" => false,
+            "message" => "Fitur cicilan belum diaktifkan pada database ini."
+        ]);
+        exit;
+    }
 
     if ($action === 'set_payment_method') {
         $paymentId = $d['id'] ?? null;
@@ -144,22 +216,50 @@ if ($method === 'POST') {
 
         try {
             $pdo->beginTransaction();
+            $parentId = installment_lock_parent_for_payment($pdo, $paymentId);
+            $installmentPaymentFields = installment_schema_is_available($pdo)
+                ? 'p.id_pembayaran_induk, st.status_penerbitan AS letter_status'
+                : 'NULL AS id_pembayaran_induk, NULL AS letter_status';
+            $installmentPaymentJoins = installment_schema_is_available($pdo)
+                ? "
+                    LEFT JOIN cicilan_jadwal cj
+                        ON cj.id_pembayaran_induk = p.id_pembayaran_induk
+                       AND cj.nomor_cicilan = p.nomor_cicilan
+                    LEFT JOIN surat_tagihan_cicilan st ON st.id_jadwal = cj.id_jadwal
+                "
+                : '';
             $paymentQuery = $pdo->prepare("
-                SELECT p.status
+                SELECT p.status, $installmentPaymentFields
                 FROM pembayaran p
                 JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
+                $installmentPaymentJoins
                 WHERE p.id_pembayaran = ? AND ds.id_customer = ?
                 FOR UPDATE
             ");
             $paymentQuery->execute([$paymentId, $idCust]);
-            $paymentStatus = $paymentQuery->fetchColumn();
-            if ($paymentStatus === false) {
+            $payment = $paymentQuery->fetch();
+            if (!$payment) {
                 $pdo->rollBack();
                 http_response_code(404);
                 echo json_encode(["success" => false, "message" => "Tagihan tidak ditemukan."]);
                 exit;
             }
-            if ($paymentStatus !== 'Menunggu') {
+            if ($parentId === null && installment_is_open_parent($pdo, $paymentId)) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(["success" => false, "message" => "Tagihan induk sedang diproses melalui jadwal cicilan."]);
+                exit;
+            }
+            if (
+                $payment['id_pembayaran_induk'] !== null &&
+                $payment['letter_status'] !== 'Berhasil'
+            ) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(["success" => false, "message" => "Surat Tagihan Cicilan belum tersedia; pembayaran belum dapat dimulai."]);
+                exit;
+            }
+            if ($payment['status'] !== 'Menunggu') {
                 $pdo->rollBack();
                 http_response_code(409);
                 echo json_encode(["success" => false, "message" => "Metode pembayaran tidak dapat diubah setelah pembayaran dilaporkan."]);
@@ -196,10 +296,26 @@ if ($method === 'POST') {
 
         try {
             $pdo->beginTransaction();
+            $parentId = installment_lock_parent_for_payment($pdo, $paymentId);
+            $installmentPaymentFields = installment_schema_is_available($pdo)
+                ? 'p.id_pembayaran_induk, st.status_penerbitan AS letter_status'
+                : 'NULL AS id_pembayaran_induk, NULL AS letter_status';
+            $installmentPaymentJoins = installment_schema_is_available($pdo)
+                ? "
+                    LEFT JOIN cicilan_jadwal cj
+                        ON cj.id_pembayaran_induk = p.id_pembayaran_induk
+                       AND cj.nomor_cicilan = p.nomor_cicilan
+                    LEFT JOIN surat_tagihan_cicilan st ON st.id_jadwal = cj.id_jadwal
+                "
+                : '';
             $paymentQuery = $pdo->prepare("
-                SELECT p.status, p.metode_pembayaran
+                SELECT
+                    p.status,
+                    p.metode_pembayaran,
+                    $installmentPaymentFields
                 FROM pembayaran p
                 JOIN detail_sewa ds ON p.id_sewa = ds.id_sewa
+                $installmentPaymentJoins
                 WHERE p.id_pembayaran = ? AND ds.id_customer = ?
                 FOR UPDATE
             ");
@@ -209,6 +325,55 @@ if ($method === 'POST') {
                 $pdo->rollBack();
                 http_response_code(404);
                 echo json_encode(["success" => false, "message" => "Tagihan tidak ditemukan."]);
+                exit;
+            }
+            if ($parentId === null && installment_is_open_parent($pdo, $paymentId)) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(["success" => false, "message" => "Tagihan induk sedang diproses melalui jadwal cicilan."]);
+                exit;
+            }
+            $isInstallment = $payment['id_pembayaran_induk'] !== null;
+            $requestKey = null;
+            $payloadHash = null;
+            if ($isInstallment) {
+                try {
+                    $requestKey = installment_required_uuid($d['idempotencyKey'] ?? null);
+                } catch (KosansInstallmentException $exception) {
+                    $pdo->rollBack();
+                    http_response_code($exception->httpStatus);
+                    echo json_encode(["success" => false, "message" => $exception->getMessage()]);
+                    exit;
+                }
+                $payloadHash = installment_payload_hash(['paymentId' => $paymentId]);
+                $existingRequest = installment_payment_report_idempotency(
+                    $pdo,
+                    $requestKey,
+                    $idCust,
+                    $payloadHash
+                );
+                if ($existingRequest !== null) {
+                    $pdo->commit();
+                    echo json_encode(["success" => true, "replayed" => true]);
+                    exit;
+                }
+                if ($payment['letter_status'] !== 'Berhasil') {
+                    $pdo->rollBack();
+                    http_response_code(409);
+                    echo json_encode(["success" => false, "message" => "Surat Tagihan Cicilan belum tersedia; pembayaran belum dapat dilaporkan."]);
+                    exit;
+                }
+            }
+            if ($payment['status'] === 'Menunggu verifikasi admin' && $isInstallment) {
+                installment_record_payment_report(
+                    $pdo,
+                    $requestKey,
+                    $idCust,
+                    $paymentId,
+                    $payloadHash
+                );
+                $pdo->commit();
+                echo json_encode(["success" => true, "replayed" => true]);
                 exit;
             }
             if ($payment['status'] !== 'Menunggu') {
@@ -236,6 +401,15 @@ if ($method === 'POST') {
                 echo json_encode(["success" => false, "message" => "Laporan pembayaran sudah diproses. Muat ulang halaman."]);
                 exit;
             }
+            if ($isInstallment) {
+                installment_record_payment_report(
+                    $pdo,
+                    $requestKey,
+                    $idCust,
+                    $paymentId,
+                    $payloadHash
+                );
+            }
             $pdo->commit();
             echo json_encode(["success" => true]);
         } catch (Throwable $exception) {
@@ -250,6 +424,88 @@ if ($method === 'POST') {
             http_response_code(500);
             echo json_encode(["success" => false, "message" => "Laporan pembayaran tidak dapat disimpan."]);
         }
+        exit;
+    }
+
+    if ($action === 'request_installment') {
+        try {
+            $result = installment_create_request($pdo, $idCust, $d);
+        } catch (KosansInstallmentException $exception) {
+            http_response_code($exception->httpStatus);
+            echo json_encode(["success" => false, "message" => $exception->getMessage()]);
+            exit;
+        } catch (Throwable $exception) {
+            $reference = installment_log_request_exception($exception);
+            http_response_code(500);
+            echo json_encode([
+                "success" => false,
+                "message" => "Pengajuan cicilan tidak dapat diproses.",
+                "reference" => $reference
+            ]);
+            exit;
+        }
+        echo json_encode([
+            "success" => true,
+            "id_pengajuan" => $result['id'],
+            "message" => "Pengajuan cicilan berhasil dikirim dan menunggu keputusan admin."
+        ]);
+        exit;
+    }
+
+    if ($action === 'respond_installment') {
+        try {
+            $result = installment_tenant_response($pdo, $idCust, $d);
+        } catch (KosansInstallmentException $exception) {
+            http_response_code($exception->httpStatus);
+            echo json_encode(["success" => false, "message" => $exception->getMessage()]);
+            exit;
+        } catch (Throwable $exception) {
+            $reference = admin_log_exception($exception, 'installment_response');
+            http_response_code(500);
+            echo json_encode([
+                "success" => false,
+                "message" => "Keputusan cicilan tidak dapat disimpan.",
+                "reference" => $reference
+            ]);
+            exit;
+        }
+        echo json_encode([
+            "success" => true,
+            "activated" => $result['activated'],
+            "documentsReady" => $result['documentsReady'],
+            "message" => $result['activated']
+                ? ($result['documentsReady']
+                    ? 'Jadwal cicilan disetujui dan Surat Tagihan Cicilan telah diterbitkan.'
+                    : 'Jadwal cicilan aktif, tetapi sebagian Surat Tagihan Cicilan gagal dibuat. Admin sedang perlu mencoba kembali.')
+                : 'Keputusan Anda berhasil dicatat.'
+        ]);
+        exit;
+    }
+
+    if ($action === 'retry_installment_payment') {
+        try {
+            $result = installment_create_retry_payment($pdo, $idCust, $d);
+        } catch (KosansInstallmentException $exception) {
+            http_response_code($exception->httpStatus);
+            echo json_encode(["success" => false, "message" => $exception->getMessage()]);
+            exit;
+        } catch (Throwable $exception) {
+            $reference = admin_log_exception($exception, 'installment_retry_payment');
+            http_response_code(500);
+            echo json_encode([
+                "success" => false,
+                "message" => "Pembayaran ulang cicilan tidak dapat disiapkan.",
+                "reference" => $reference
+            ]);
+            exit;
+        }
+        echo json_encode([
+            "success" => true,
+            "payment_id" => $result['id'],
+            "message" => $result['replayed']
+                ? 'Permintaan pembayaran ulang sebelumnya sudah diproses.'
+                : 'Pembayaran ulang siap dilakukan.'
+        ]);
         exit;
     }
 

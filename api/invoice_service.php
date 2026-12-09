@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/admin_support.php';
 require_once __DIR__ . '/id_sequence.php';
+require_once __DIR__ . '/installment_service.php';
 
 class KosansInvoiceActionException extends RuntimeException
 {
@@ -11,6 +12,12 @@ class KosansInvoiceActionException extends RuntimeException
         parent::__construct($message);
         $this->httpStatus = $httpStatus;
     }
+}
+
+function invoice_id_is_valid($invoiceId)
+{
+    return is_string($invoiceId) &&
+        preg_match('/^(?:INV[0-9]{3,}|INVPDF-[a-f0-9]{32})$/D', $invoiceId) === 1;
 }
 
 function invoice_storage_directory($create = false)
@@ -102,7 +109,11 @@ function invoice_pdf_file_is_valid($path, $expectedSize = null, $directory = nul
 
 function invoice_pdf_reference_is_valid(PDO $pdo, $invoiceId, $storedPath, $path)
 {
-    if ($path === false || !invoice_pdf_file_is_valid($path, null, dirname($path))) {
+    if (
+        !invoice_id_is_valid($invoiceId) ||
+        $path === false ||
+        !invoice_pdf_file_is_valid($path, null, dirname($path))
+    ) {
         return false;
     }
 
@@ -120,6 +131,25 @@ function invoice_pdf_reference_is_valid(PDO $pdo, $invoiceId, $storedPath, $path
 
     $actualHash = hash_file('sha256', $path);
     return $actualHash !== false && hash_equals((string) $expectedHash, $actualHash);
+}
+
+function invoice_pdf_latest_template_version(PDO $pdo, $invoiceId)
+{
+    $query = $pdo->prepare("
+        SELECT versi_template_pdf
+        FROM invoice_pdf_version
+        WHERE id_invoice = ?
+        ORDER BY id_versi_pdf DESC
+        LIMIT 1
+    ");
+    $query->execute([$invoiceId]);
+    $version = $query->fetchColumn();
+    return $version === false ? null : (string) $version;
+}
+
+function invoice_pdf_template_version_for($installmentParentId)
+{
+    return $installmentParentId === null ? 'v1' : 'v2-cicilan';
 }
 
 function invoice_log_orphan_candidate($storedPath, $reason)
@@ -713,12 +743,32 @@ function invoice_pdf_bytes(array $invoice)
         'period',
         'amount',
         'method',
-        'confirmed_at'
+        'confirmed_at',
+        'payment_status'
     ];
     foreach ($requiredFields as $field) {
         if (!isset($invoice[$field]) || !is_scalar($invoice[$field]) || (string) $invoice[$field] === '') {
             throw new RuntimeException('Data invoice belum lengkap untuk membuat PDF.');
         }
+    }
+    if ($invoice['payment_status'] !== 'Lunas') {
+        throw new RuntimeException('Bukti pembayaran hanya dapat dibuat untuk pembayaran berstatus Lunas.');
+    }
+
+    $isInstallment = isset($invoice['installment_parent_id']) &&
+        is_string($invoice['installment_parent_id']) &&
+        $invoice['installment_parent_id'] !== '';
+    if (
+        $isInstallment &&
+        (
+            !isset($invoice['installment_number']) ||
+            !is_numeric($invoice['installment_number']) ||
+            (int) $invoice['installment_number'] < 1 ||
+            !isset($invoice['parent_payment_status']) ||
+            !is_string($invoice['parent_payment_status'])
+        )
+    ) {
+        throw new RuntimeException('Data jadwal cicilan tidak lengkap untuk membuat bukti pembayaran.');
     }
 
     try {
@@ -732,9 +782,42 @@ function invoice_pdf_bytes(array $invoice)
         return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     };
     $amount = number_format((int) $invoice['amount'], 0, ',', '.');
+    $paymentStatusLabel = $invoice['payment_status'] === 'Lunas' ? 'LUNAS' : 'BELUM LUNAS';
     $adminName = isset($invoice['admin_name']) && $invoice['admin_name'] !== ''
         ? $escape($invoice['admin_name'])
         : 'Admin KOSAN&#039;S';
+    $documentTitle = $isInstallment ? 'Bukti Pembayaran Cicilan' : 'Invoice Pembayaran';
+    $documentSubtitle = $isInstallment ? 'BUKTI PEMBAYARAN CICILAN' : 'INVOICE PEMBAYARAN SEWA';
+    $amountLabel = $isInstallment ? 'Nominal cicilan dibayar' : 'Total pembayaran diterima';
+    $paidMessage = $isInstallment
+        ? 'Pembayaran cicilan ini telah diterima dan diverifikasi oleh admin KOSAN&#039;S.'
+        : 'Pembayaran telah diterima dan dikonfirmasi oleh admin KOSAN&#039;S.';
+    $footerMessage = $isInstallment
+        ? 'Bukti ini hanya untuk pembayaran cicilan yang tercantum. Status tagihan induk ditampilkan secara terpisah.'
+        : 'Simpan invoice ini sebagai bukti pembayaran sewa.';
+    $installmentRows = '';
+    if ($isInstallment) {
+        $paidDate = isset($invoice['paid_at']) && is_string($invoice['paid_at']) && $invoice['paid_at'] !== ''
+            ? $invoice['paid_at']
+            : null;
+        if ($paidDate !== null) {
+            try {
+                $paidDate = (new DateTimeImmutable($paidDate))->format('d/m/Y H:i');
+            } catch (Throwable $exception) {
+                throw new RuntimeException('Tanggal pembayaran cicilan tidak valid.', 0, $exception);
+            }
+        } else {
+            $paidDate = 'Tidak tersedia';
+        }
+        $parentStatus = $invoice['parent_payment_status'] === 'Lunas' ? 'LUNAS' : 'BELUM LUNAS';
+        $installmentRows =
+            '<tr><td>Tagihan induk</td><td>' . $escape($invoice['installment_parent_id']) . '</td></tr>' .
+            '<tr><td>Nomor cicilan</td><td>' . $escape($invoice['installment_number']) . '</td></tr>' .
+            '<tr><td>Nominal cicilan</td><td>Rp' . $escape($amount) . '</td></tr>' .
+            '<tr><td>Tanggal pembayaran</td><td>' . $escape($paidDate) . '</td></tr>' .
+            '<tr><td>Status verifikasi admin</td><td><strong>DIVERIFIKASI</strong></td></tr>' .
+            '<tr><td>Status tagihan induk</td><td><strong>' . $parentStatus . '</strong></td></tr>';
+    }
 
     $html = '<!doctype html><html lang="id"><head><meta charset="utf-8"><style>
         @page { margin: 32px 42px; }
@@ -765,9 +848,9 @@ function invoice_pdf_bytes(array $invoice)
                 </span>
                 <span class="brand-name">KOSAN&#039;S</span>
             </div>
-            <div class="subtitle">INVOICE PEMBAYARAN SEWA</div>
+            <div class="subtitle">' . $documentSubtitle . '</div>
         </div>
-        <h1>Invoice Pembayaran</h1>
+        <h1>' . $documentTitle . '</h1>
         <div class="invoice-number">Nomor invoice: <strong>' . $escape($invoice['nomor_invoice']) . '</strong></div>
         <table>
             <tr><td>Tanggal konfirmasi</td><td>' . $escape($formattedConfirmationDate) . '</td></tr>
@@ -776,12 +859,13 @@ function invoice_pdf_bytes(array $invoice)
             <tr><td>ID pembayaran</td><td>' . $escape($invoice['id_pembayaran']) . '</td></tr>
             <tr><td>Periode sewa</td><td>' . $escape($invoice['period']) . '</td></tr>
             <tr><td>Metode pembayaran</td><td>' . $escape($invoice['method']) . '</td></tr>
-            <tr><td>Status pembayaran</td><td><strong>LUNAS</strong></td></tr>
+            <tr><td>Status pembayaran</td><td><strong>' . $paymentStatusLabel . '</strong></td></tr>
             <tr><td>Dikonfirmasi oleh</td><td>' . $adminName . '</td></tr>
+            ' . $installmentRows . '
         </table>
-        <div class="total"><span>Total pembayaran diterima</span><strong>Rp' . $escape($amount) . '</strong></div>
-        <div class="paid">Pembayaran telah diterima dan dikonfirmasi oleh admin KOSAN&#039;S.</div>
-        <div class="footer">Dokumen ini diterbitkan secara otomatis oleh sistem KOSAN&#039;S. Simpan invoice ini sebagai bukti pembayaran sewa.</div>
+        <div class="total"><span>' . $amountLabel . '</span><strong>Rp' . $escape($amount) . '</strong></div>
+        <div class="paid">' . $paidMessage . '</div>
+        <div class="footer">Dokumen ini diterbitkan secara otomatis oleh sistem KOSAN&#039;S. ' . $footerMessage . '</div>
     </body></html>';
 
     $options = new \Dompdf\Options();
@@ -808,6 +892,28 @@ function admin_generate_invoice_pdf(PDO $pdo, $invoiceId, $adminId = null)
     $existingPath = false;
     $existingPdfValid = false;
     $previousStoredPath = null;
+    $hasInstallmentSchema = installment_schema_is_available($pdo);
+    $installmentFields = $hasInstallmentSchema
+        ? ",
+            p.id_pembayaran_induk AS installment_parent_id,
+            p.nomor_cicilan AS installment_number,
+            p.nominal AS current_payment_amount,
+            installment_parent.status AS parent_payment_status,
+            installment_schedule.nominal AS schedule_amount"
+        : ",
+            NULL AS installment_parent_id,
+            NULL AS installment_number,
+            p.nominal AS current_payment_amount,
+            NULL AS parent_payment_status,
+            NULL AS schedule_amount";
+    $installmentJoins = $hasInstallmentSchema
+        ? "
+            LEFT JOIN pembayaran installment_parent
+                ON installment_parent.id_pembayaran = p.id_pembayaran_induk
+            LEFT JOIN cicilan_jadwal installment_schedule
+                ON installment_schedule.id_pembayaran_induk = p.id_pembayaran_induk
+               AND installment_schedule.nomor_cicilan = p.nomor_cicilan"
+        : '';
     try {
         $pdo->beginTransaction();
         $query = $pdo->prepare("
@@ -839,10 +945,14 @@ function admin_generate_invoice_pdf(PDO $pdo, $invoiceId, $adminId = null)
                 p.nominal AS amount,
                 p.metode_pembayaran AS method,
                 p.tanggal_konfirmasi AS confirmed_at,
+                p.tanggal_bayar AS current_payment_date,
+                p.id_admin_konfirmasi AS verified_admin_id
+                $installmentFields,
                 i.diterbitkan_pada
             FROM invoice i
             JOIN pembayaran p ON i.id_pembayaran = p.id_pembayaran
             LEFT JOIN invoice_snapshot s ON s.id_invoice = i.id_invoice
+            $installmentJoins
             WHERE i.id_invoice = ?
             FOR UPDATE
         ");
@@ -863,9 +973,13 @@ function admin_generate_invoice_pdf(PDO $pdo, $invoiceId, $adminId = null)
             $previousStoredPath,
             $existingPath
         );
+        $targetTemplateVersion = invoice_pdf_template_version_for($invoice['installment_parent_id']);
+        $needsInstallmentPdfRefresh = $invoice['installment_parent_id'] !== null &&
+            invoice_pdf_latest_template_version($pdo, $invoice['id_invoice']) !== $targetTemplateVersion;
         if (
             $invoice['status_penerbitan'] === 'Berhasil' &&
-            $existingPdfValid
+            $existingPdfValid &&
+            !$needsInstallmentPdfRefresh
         ) {
             $pdo->commit();
             return [
@@ -916,6 +1030,22 @@ function admin_generate_invoice_pdf(PDO $pdo, $invoiceId, $adminId = null)
         if ($effectiveSnapshot['values']['versi_template_pdf'] !== 'v1') {
             throw new KosansInvoiceActionException(409, 'Versi template snapshot belum didukung oleh generator PDF.');
         }
+        if ($invoice['installment_parent_id'] !== null) {
+            if (
+                $invoice['parent_payment_status'] === null ||
+                $invoice['installment_number'] === null ||
+                $invoice['schedule_amount'] === null ||
+                $invoice['verified_admin_id'] === null ||
+                $invoice['confirmed_at'] === null ||
+                (int) $invoice['current_payment_amount'] !== (int) $invoice['schedule_amount'] ||
+                (int) $effectiveSnapshot['values']['nominal'] !== (int) $invoice['schedule_amount']
+            ) {
+                throw new KosansInvoiceActionException(
+                    409,
+                    'Data verifikasi atau relasi pembayaran dan jadwal cicilan tidak lengkap; PDF tidak diterbitkan.'
+                );
+            }
+        }
 
         $invoice['nomor_invoice'] = $effectiveSnapshot['values']['nomor_invoice'];
         $invoice['id_pembayaran'] = $effectiveSnapshot['values']['id_pembayaran'];
@@ -926,6 +1056,7 @@ function admin_generate_invoice_pdf(PDO $pdo, $invoiceId, $adminId = null)
         $invoice['method'] = $effectiveSnapshot['values']['metode_pembayaran'];
         $invoice['confirmed_at'] = $effectiveSnapshot['values']['tanggal_konfirmasi'];
         $invoice['admin_name'] = $effectiveSnapshot['values']['nama_admin_pengonfirmasi'];
+        $invoice['paid_at'] = $effectiveSnapshot['values']['tanggal_bayar'];
 
         try {
             $pdf = invoice_pdf_bytes($invoice);
@@ -948,7 +1079,7 @@ function admin_generate_invoice_pdf(PDO $pdo, $invoiceId, $adminId = null)
             ];
         }
 
-        $templateVersion = $effectiveSnapshot['values']['versi_template_pdf'];
+        $templateVersion = $targetTemplateVersion;
         $versionSource = $previousStoredPath === null || $previousStoredPath === ''
             ? 'penerbitan_awal'
             : 'regenerasi';
@@ -1011,11 +1142,40 @@ function admin_confirm_payment_and_issue_invoice(PDO $pdo, $paymentId, $adminId,
 
     try {
         $pdo->beginTransaction();
-        $paymentQuery = $pdo->prepare("SELECT id_pembayaran, status, metode_pembayaran FROM pembayaran WHERE id_pembayaran = ? FOR UPDATE");
+        $parentId = installment_lock_parent_for_payment($pdo, $paymentId);
+        $installmentPaymentColumns = installment_schema_is_available($pdo)
+            ? ', id_pembayaran_induk, nomor_cicilan'
+            : ', NULL AS id_pembayaran_induk, NULL AS nomor_cicilan';
+        $paymentQuery = $pdo->prepare("
+            SELECT
+                id_pembayaran,
+                status,
+                metode_pembayaran
+                $installmentPaymentColumns
+            FROM pembayaran
+            WHERE id_pembayaran = ?
+            FOR UPDATE
+        ");
         $paymentQuery->execute([$paymentId]);
         $payment = $paymentQuery->fetch();
         if (!$payment) {
             throw new KosansInvoiceActionException(404, 'Pembayaran tidak ditemukan.');
+        }
+        if ($parentId === null && installment_is_open_parent($pdo, $paymentId)) {
+            throw new KosansInvoiceActionException(
+                409,
+                'Tagihan induk sedang diproses melalui jadwal cicilan.'
+            );
+        }
+        if (
+            $payment['id_pembayaran_induk'] !== null &&
+            $payment['status'] !== 'Menunggu verifikasi admin' &&
+            $payment['status'] !== 'Lunas'
+        ) {
+            throw new KosansInvoiceActionException(
+                409,
+                'Pembayaran cicilan harus dilaporkan penghuni sebelum diverifikasi admin.'
+            );
         }
 
         if (in_array($payment['status'], ['Menunggu', 'Menunggu verifikasi admin'], true)) {
@@ -1044,6 +1204,9 @@ function admin_confirm_payment_and_issue_invoice(PDO $pdo, $paymentId, $adminId,
             $insert = $pdo->prepare("INSERT INTO invoice (id_invoice, id_pembayaran, kode_invoice, nomor_invoice, status_penerbitan) VALUES (?, ?, ?, ?, 'Menunggu')");
             $insert->execute([$invoiceId, $paymentId, $invoiceDisplayId, $invoiceNumber]);
             invoice_create_snapshot($pdo, $invoiceId);
+        }
+        if ($parentId !== null) {
+            installment_settle_parent_if_complete($pdo, $parentId, $adminId);
         }
         $pdo->commit();
     } catch (Throwable $exception) {

@@ -2,6 +2,7 @@
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/admin_support.php';
 require_once __DIR__ . '/invoice_service.php';
+require_once __DIR__ . '/installment_service.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
@@ -13,6 +14,40 @@ if ($method === 'GET' && $action === 'init') {
         $rooms = $pdo->query("SELECT k.id_kamar, k.no_kamar AS no, SUBSTRING(k.id_jenis_kos, 4, 1) AS grade, j.harga AS price, k.status, COALESCE(c.nama, '-') AS resident FROM kamar k JOIN jenis_kos j ON k.id_jenis_kos = j.id_jenis_kos LEFT JOIN detail_sewa ds ON k.id_kamar = ds.id_kamar AND ds.status = 'Aktif' LEFT JOIN customer c ON ds.id_customer = c.id_customer ORDER BY k.no_kamar ASC")->fetchAll();
 
         $residents = $pdo->query("SELECT c.id_customer AS id, c.nama AS name, c.email, c.username, COALESCE(k.no_kamar, '-') AS room, c.no_telepon AS phone, c.status_akun AS status, c.foto_ktp, c.file_perjanjian FROM customer c LEFT JOIN detail_sewa ds ON c.id_customer = ds.id_customer AND ds.status = 'Aktif' LEFT JOIN kamar k ON ds.id_kamar = k.id_kamar ORDER BY c.nama ASC")->fetchAll();
+
+        $installmentSchemaAvailable = installment_schema_is_available($pdo);
+        $installmentBillFields = $installmentSchemaAvailable
+            ? "
+                p.id_pembayaran_induk,
+                p.nomor_cicilan,
+                parent_ca.id_pengajuan AS installment_application_id,
+                CASE
+                    WHEN p.id_pembayaran_induk IS NULL THEN parent_ca.status
+                    ELSE child_ca.status
+                END AS installment_status,
+                EXISTS (
+                    SELECT 1
+                    FROM cicilan_jadwal completed_j
+                    WHERE completed_j.id_pembayaran_induk = p.id_pembayaran
+                ) AS has_installments,
+            "
+            : "
+                NULL AS id_pembayaran_induk,
+                NULL AS nomor_cicilan,
+                NULL AS installment_application_id,
+                NULL AS installment_status,
+                0 AS has_installments,
+            ";
+        $installmentBillJoins = $installmentSchemaAvailable
+            ? "
+                LEFT JOIN cicilan_pengajuan parent_ca
+                    ON parent_ca.id_pembayaran_induk = p.id_pembayaran
+                   AND parent_ca.status IN ('Menunggu admin', 'Menunggu penghuni', 'Aktif')
+                LEFT JOIN cicilan_pengajuan child_ca
+                    ON child_ca.id_pembayaran_induk = p.id_pembayaran_induk
+                   AND child_ca.status IN ('Aktif', 'Selesai')
+            "
+            : '';
 
         $bills = $pdo->query("
             SELECT
@@ -29,6 +64,7 @@ if ($method === 'GET' && $action === 'init') {
                 p.metode_pembayaran AS method,
                 p.tanggal_bayar AS reported_at,
                 p.tanggal_konfirmasi AS confirmed_at,
+                $installmentBillFields
                 a.nama AS confirmed_by,
                 i.id_invoice AS invoice_id,
                 i.kode_invoice AS display_invoice_id,
@@ -43,6 +79,7 @@ if ($method === 'GET' && $action === 'init') {
             LEFT JOIN admin a ON p.id_admin_konfirmasi = a.id_admin
             LEFT JOIN invoice i ON i.id_pembayaran = p.id_pembayaran
             LEFT JOIN invoice_snapshot s ON s.id_invoice = i.id_invoice
+            $installmentBillJoins
             ORDER BY p.created_at DESC
         ")->fetchAll();
         foreach ($bills as &$bill) {
@@ -55,6 +92,9 @@ if ($method === 'GET' && $action === 'init') {
             );
         }
         unset($bill);
+        $installmentApplications = $installmentSchemaAvailable
+            ? installment_application_data($pdo)
+            : [];
 
         $reservations = $pdo->query("SELECT r.id_reservasi AS id, c.nama AS name, r.jenis_pengajuan AS type, r.tanggal_mulai AS date, r.durasi_keterangan AS duration, r.catatan AS note, r.status FROM reservasi r JOIN customer c ON r.id_customer = c.id_customer ORDER BY r.created_at DESC")->fetchAll();
 
@@ -82,6 +122,7 @@ if ($method === 'GET' && $action === 'init') {
             "rooms" => $rooms,
             "residents" => $residents,
             "bills" => $bills,
+            "installment_applications" => $installmentApplications,
             "reservations" => $reservations,
             "repairs" => $repairs,
             "announcements" => $announcements,
@@ -327,16 +368,64 @@ try {
             }
             admin_json(200, array_merge(["success" => true], $result));
 
+        case 'approve_installment':
+        case 'reject_installment':
+        case 'revise_installment':
+            if (!installment_schema_is_available($pdo)) {
+                admin_error(503, 'Fitur cicilan belum diaktifkan pada database ini.');
+            }
+            $adminId = admin_id($_SESSION['user_id'] ?? null, 'ID admin');
+            try {
+                $result = installment_admin_decision($pdo, $adminId, $action, $data);
+            } catch (KosansInstallmentException $exception) {
+                admin_error($exception->httpStatus, $exception->getMessage());
+            }
+            $message = $result['activated']
+                ? ($result['documentsReady']
+                    ? 'Jadwal cicilan aktif dan Surat Tagihan Cicilan telah diterbitkan.'
+                    : 'Jadwal cicilan aktif, tetapi sebagian Surat Tagihan Cicilan gagal dibuat. Admin dapat mencoba kembali.')
+                : ($action === 'revise_installment'
+                    ? 'Usulan baru tersimpan dan menunggu persetujuan penghuni.'
+                    : ($action === 'reject_installment'
+                        ? 'Pengajuan cicilan ditolak.'
+                        : 'Pengajuan cicilan disetujui.'));
+            admin_json(200, array_merge([
+                "success" => true,
+                "message" => $message
+            ], $result));
+
+        case 'retry_installment_letters':
+            if (!installment_schema_is_available($pdo)) {
+                admin_error(503, 'Fitur cicilan belum diaktifkan pada database ini.');
+            }
+            $adminId = admin_id($_SESSION['user_id'] ?? null, 'ID admin');
+            try {
+                $result = installment_retry_letters($pdo, $adminId, $data);
+            } catch (KosansInstallmentException $exception) {
+                admin_error($exception->httpStatus, $exception->getMessage());
+            }
+            admin_json(200, array_merge([
+                "success" => true,
+                "message" => $result['documentsReady']
+                    ? 'Surat Tagihan Cicilan tersedia.'
+                    : 'Sebagian Surat Tagihan Cicilan belum berhasil dibuat.'
+            ], $result));
+
         case 'reject_payment':
             $id = admin_id($data['id'] ?? null, 'ID pembayaran');
             $reason = admin_required_text($data['reason'] ?? null, 'Alasan penolakan', 1000);
             $pdo->beginTransaction();
+            $parentId = installment_lock_parent_for_payment($pdo, $id);
             $paymentQuery = $pdo->prepare("SELECT status, catatan FROM pembayaran WHERE id_pembayaran = ? FOR UPDATE");
             $paymentQuery->execute([$id]);
             $payment = $paymentQuery->fetch();
             if (!$payment) {
                 $pdo->rollBack();
                 admin_error(404, "Pembayaran tidak ditemukan.");
+            }
+            if ($parentId === null && installment_is_open_parent($pdo, $id)) {
+                $pdo->rollBack();
+                admin_error(409, "Tolak pengajuan cicilan, bukan tagihan induk yang sedang dalam proses cicilan.");
             }
             if ($payment['status'] === 'Lunas') {
                 $pdo->rollBack();
