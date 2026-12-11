@@ -148,4 +148,74 @@ loginForm.addEventListener("submit", async function(e) {
     console.error(err);
   }
 });
+</script><div id="registerInfoModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="registerModalTitle" aria-hidden="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="registerModalTitle">Informasi Pendaftaran Akun</h2>
+      <button type="button" class="modal-close" id="closeRegisterModal" aria-label="Tutup">&times;</button>
+    </div>
+    <p style="margin:0;font-size:14px;line-height:1.7;color:var(--ink,#343b32);">
+      Anda perlu memesan kamar untuk mendapatkan akun.<br>
+      Silahkan menghubungi admin
+    </p>
+    <div class="tenant-action-row" style="justify-content:flex-end;margin-top:20px;">
+      <button type="button" class="btn btn-outline" id="cancelRegisterModal">Tutup</button>
+      <a href="kontak.html" class="btn btn-primary" id="goToKontakBtn">Lanjut ke Kontak</a>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const modalEl = document.getElementById("registerInfoModal");
+  const closeBtn = document.getElementById("closeRegisterModal");
+  const cancelBtn = document.getElementById("cancelRegisterModal");
+  const goKontakBtn = document.getElementById("goToKontakBtn");
+  if (!modalEl || !goKontakBtn) return;
+
+  const openModal = (targetHref) => {
+    goKontakBtn.setAttribute("href", targetHref || "kontak.html");
+    modalEl.classList.add("open");
+    modalEl.setAttribute("aria-hidden", "false");
+  };
+
+  const closeModal = () => {
+    modalEl.classList.remove("open");
+    modalEl.setAttribute("aria-hidden", "true");
+  };
+
+  document.addEventListener("click", (e) => {
+    const trigger = e.target.closest("a, button");
+    if (!trigger) return;
+    if (trigger.closest("#registerInfoModal")) return;
+
+    const label = (trigger.textContent || "").trim().toLowerCase();
+    const href = (trigger.getAttribute("href") || "").toLowerCase();
+    const isRegisterButton =
+      label === "daftar" ||
+      trigger.classList.contains("btn-daftar") ||
+      href.includes("daftar");
+
+    if (!isRegisterButton) return;
+
+    e.preventDefault();
+    openModal(trigger.getAttribute("href") && !href.includes("daftar") ? trigger.getAttribute("href") : "kontak.html");
+  });
+
+  goKontakBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    const dest = goKontakBtn.getAttribute("href") || "kontak.html";
+    closeModal();
+    window.location.href = dest;
+  });
+
+  closeBtn?.addEventListener("click", closeModal);
+  cancelBtn?.addEventListener("click", closeModal);
+  modalEl.addEventListener("click", (e) => {
+    if (e.target === modalEl) closeModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modalEl.classList.contains("open")) closeModal();
+  });
+})();
 </script></body></html>
