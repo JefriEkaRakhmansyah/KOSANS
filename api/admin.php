@@ -3,6 +3,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/admin_support.php';
 require_once __DIR__ . '/invoice_service.php';
 require_once __DIR__ . '/installment_service.php';
+require_once __DIR__ . '/password_reset_service.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
@@ -116,6 +117,31 @@ if ($method === 'GET' && $action === 'init') {
 
         $announcements = $pdo->query("SELECT id_pengumuman AS id, judul AS title, tanggal AS date, isi AS body FROM pengumuman ORDER BY tanggal DESC, created_at DESC")->fetchAll();
         $messages = $pdo->query("SELECT id_pesan AS id, DATE_FORMAT(tanggal, '%d %b %Y %H:%i') AS date, nama AS name, email, no_kontak AS phone, subjek AS subject, pesan AS message, status FROM pesan_kontak ORDER BY tanggal DESC")->fetchAll();
+        $passwordResetEnabled = kosans_password_reset_schema_enabled($pdo);
+        $passwordResetRequests = [];
+        if ($passwordResetEnabled) {
+            kosans_password_reset_expire_overdue($pdo);
+            $passwordResetRequests = $pdo->query("
+                SELECT
+                    r.id_reset_request AS id,
+                    r.id_customer,
+                    c.nama AS resident_name,
+                    c.email,
+                    c.username,
+                    c.no_telepon AS phone,
+                    r.status,
+                    r.requested_at,
+                    r.decided_at,
+                    r.expires_at,
+                    r.used_at,
+                    r.processed_by_admin,
+                    a.nama AS processed_by_admin_name
+                FROM password_reset_requests r
+                JOIN customer c ON c.id_customer = r.id_customer
+                LEFT JOIN admin a ON a.id_admin = r.processed_by_admin
+                ORDER BY r.requested_at DESC, r.id_reset_request DESC
+            ")->fetchAll();
+        }
 
         admin_json(200, [
             "success" => true,
@@ -126,7 +152,9 @@ if ($method === 'GET' && $action === 'init') {
             "reservations" => $reservations,
             "repairs" => $repairs,
             "announcements" => $announcements,
-            "contact_messages" => $messages
+            "contact_messages" => $messages,
+            "password_reset_enabled" => $passwordResetEnabled,
+            "password_reset_requests" => $passwordResetRequests
         ]);
     } catch (Throwable $exception) {
         $reference = admin_log_exception($exception, 'init');
@@ -245,6 +273,64 @@ try {
     $data = admin_read_json();
 
     switch ($action) {
+        case 'approve_password_reset':
+            if (!kosans_password_reset_schema_enabled($pdo)) {
+                admin_error(503, "Fitur reset password belum diaktifkan.");
+            }
+            $requestId = filter_var($data['requestId'] ?? null, FILTER_VALIDATE_INT);
+            if ($requestId === false || $requestId === null || $requestId < 1) {
+                admin_error(400, "ID permintaan reset tidak valid.");
+            }
+            try {
+                $temporaryPassword = kosans_password_reset_issue_temporary_password(
+                    $pdo,
+                    (int) $requestId,
+                    (string) $_SESSION['user_id']
+                );
+            } catch (DomainException $exception) {
+                admin_error(409, $exception->getMessage());
+            } catch (Throwable $exception) {
+                $reference = admin_log_exception($exception, 'approve_password_reset');
+                admin_json(500, [
+                    "success" => false,
+                    "message" => "Password sementara tidak dapat diterbitkan.",
+                    "reference" => $reference
+                ]);
+            }
+            admin_json(200, [
+                "success" => true,
+                "temporaryPassword" => $temporaryPassword,
+                "expiresInHours" => 24
+            ]);
+
+        case 'reject_password_reset':
+            if (!kosans_password_reset_schema_enabled($pdo)) {
+                admin_error(503, "Fitur reset password belum diaktifkan.");
+            }
+            $requestId = filter_var($data['requestId'] ?? null, FILTER_VALIDATE_INT);
+            if ($requestId === false || $requestId === null || $requestId < 1) {
+                admin_error(400, "ID permintaan reset tidak valid.");
+            }
+            try {
+                kosans_password_reset_reject_request(
+                    $pdo,
+                    (int) $requestId,
+                    (string) $_SESSION['user_id']
+                );
+            } catch (DomainException $exception) {
+                admin_error(409, $exception->getMessage());
+            } catch (Throwable $exception) {
+                $reference = admin_log_exception($exception, 'reject_password_reset');
+                admin_json(500, [
+                    "success" => false,
+                    "message" => "Permintaan reset tidak dapat ditolak.",
+                    "reference" => $reference
+                ]);
+            }
+            admin_json(200, [
+                "success" => true,
+                "message" => "Permintaan reset password ditolak."
+            ]);
         case 'update_resident':
             $allowedFields = ['id', 'name', 'email', 'phone'];
             if (array_diff(array_keys($data), $allowedFields)) {
@@ -614,10 +700,76 @@ try {
             if (!is_string($newPassword) || strlen($newPassword) < 6 || strlen($newPassword) > 72) {
                 admin_error(400, "Password harus berisi 6-72 byte.");
             }
-            $update = $pdo->prepare("UPDATE customer SET password = ? WHERE id_customer = ?");
-            $update->execute([password_hash($newPassword, PASSWORD_DEFAULT), $residentId]);
-            if ($update->rowCount() !== 1) {
-                admin_error(404, "Akun penghuni tidak ditemukan.");
+            $passwordHash = password_hash($newPassword, PASSWORD_DEFAULT);
+            if (!is_string($passwordHash)) {
+                admin_error(500, "Password penghuni tidak dapat diperbarui.");
+            }
+            if (kosans_password_reset_schema_enabled($pdo)) {
+                $pdo->beginTransaction();
+                $accountLock = $pdo->prepare(
+                    "SELECT id_customer FROM customer WHERE id_customer = ? FOR UPDATE"
+                );
+                $accountLock->execute([$residentId]);
+                if ($accountLock->fetchColumn() === false) {
+                    $pdo->rollBack();
+                    admin_error(404, "Akun penghuni tidak ditemukan.");
+                }
+
+                $staleRequests = $pdo->prepare(
+                    "SELECT id_reset_request
+                     FROM password_reset_requests
+                     WHERE id_customer = ? AND status IN ('pending', 'approved')
+                     FOR UPDATE"
+                );
+                $staleRequests->execute([$residentId]);
+                $requestIds = $staleRequests->fetchAll(PDO::FETCH_COLUMN);
+                $expireRequest = $pdo->prepare(
+                    "UPDATE password_reset_requests
+                     SET status = 'expired',
+                         processed_by_admin = ?,
+                         decided_at = CURRENT_TIMESTAMP,
+                         temporary_password_hash = NULL
+                     WHERE id_reset_request = ? AND id_customer = ?"
+                );
+                foreach ($requestIds as $requestId) {
+                    $expireRequest->execute([$_SESSION['user_id'], $requestId, $residentId]);
+                    kosans_password_reset_write_audit(
+                        $pdo,
+                        $residentId,
+                        (int) $requestId,
+                        'request_expired',
+                        'admin',
+                        (string) $_SESSION['user_id']
+                    );
+                }
+
+                $update = $pdo->prepare(
+                    "UPDATE customer
+                     SET password = ?,
+                         password_change_required = 0,
+                         auth_version = auth_version + 1
+                     WHERE id_customer = ?"
+                );
+                $update->execute([$passwordHash, $residentId]);
+                if ($update->rowCount() !== 1) {
+                    $pdo->rollBack();
+                    admin_error(404, "Akun penghuni tidak ditemukan.");
+                }
+                kosans_password_reset_write_audit(
+                    $pdo,
+                    $residentId,
+                    null,
+                    'password_changed',
+                    'admin',
+                    (string) $_SESSION['user_id']
+                );
+                $pdo->commit();
+            } else {
+                $update = $pdo->prepare("UPDATE customer SET password = ? WHERE id_customer = ?");
+                $update->execute([$passwordHash, $residentId]);
+                if ($update->rowCount() !== 1) {
+                    admin_error(404, "Akun penghuni tidak ditemukan.");
+                }
             }
             admin_json(200, ["success" => true, "message" => "Password penghuni berhasil diperbarui."]);
 

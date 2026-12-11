@@ -5,14 +5,13 @@
 @media(max-width:900px){.main-nav{gap:14px}.main-nav a{font-size:12px}.header-actions .btn{padding:9px 12px}.facility-list{grid-template-columns:repeat(2,1fr)}.grid-3{gap:14px}.card-image{height:180px}}
 @media(max-width:700px){.site-header{height:70px;padding:0 5%}.menu-toggle{display:block}.main-nav{display:none;position:absolute;top:70px;left:0;right:0;background:var(--paper);padding:12px 6%;box-shadow:var(--shadow);flex-direction:column;align-items:stretch;gap:0}.main-nav.open{display:flex}.main-nav a{padding:13px 0}.main-nav a.active:after{bottom:5px;right:auto;width:35px}.header-actions{display:none}.brand strong{font-size:22px}.hero{min-height:430px;align-items:flex-end}.hero-copy{width:100%;padding:190px 6% 45px}.hero-photo{width:100%;height:65%;opacity:.65;background-image:linear-gradient(0deg,var(--ivory),transparent 60%),url('https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=85')}.hero h1{font-size:42px}.container{width:88%}.section{padding:45px 0}.grid-3,.grid-2,.split,.contact-layout{grid-template-columns:1fr}.split{gap:25px}.split-image{min-height:260px}.facility-list{grid-template-columns:repeat(2,1fr)}.gallery{grid-template-columns:repeat(2,1fr)}.gallery div{height:145px}.page-hero{padding:38px 0}.page-hero .page-title{font-size:38px}.footer-inner{flex-direction:column}.footer-bottom{flex-direction:column;gap:7px}.auth-card{padding:27px}}
 
-/* KOSAN'S house emblem */
+/* KOSAN'S logo mark */
 .brand-mark{border:0;border-radius:0;width:48px;height:48px;font-size:0;position:relative}
-.brand-mark svg{width:100%;height:100%;display:block;fill:none;stroke:var(--forest);stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.brand-mark img{width:100%;height:100%;display:block;object-fit:contain}
 .tenant-layout{display:grid;grid-template-columns:245px 1fr;min-height:calc(100vh - 82px);background:#f8f5ef}
 .tenant-sidebar{background:var(--forest);color:#fff;padding:28px 17px;display:flex;flex-direction:column}
 .tenant-brand{display:flex;flex-direction:column;align-items:center;padding:10px 0 35px;text-align:center}
 .tenant-brand .brand-mark{width:94px;height:104px;margin-bottom:12px}
-.tenant-brand .brand-mark svg{stroke:#fff;stroke-width:1.8}
 .tenant-brand strong{font:600 27px 'Playfair Display',serif;letter-spacing:4px}
 .tenant-brand small{font-size:10px;letter-spacing:1px;margin-top:6px;color:#e6e9df}
 .tenant-nav{display:grid;gap:7px}
@@ -51,9 +50,7 @@
 @media(max-width:560px){.tenant-main{padding:0 12px 20px}.tenant-welcome{padding:25px;min-height:205px}.tenant-room{align-items:flex-start}.tenant-room img{width:38%;height:125px}.quick-grid{grid-template-columns:repeat(2,1fr)}.mini-facilities{grid-template-columns:repeat(3,1fr)}.tenant-bill strong{font-size:26px}}
 
 .brand-mark{width:52px;height:52px;flex:0 0 52px}
-.brand-mark svg{width:100%;height:100%;display:block;fill:none;stroke:var(--forest);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tenant-brand .brand-mark{width:100px;height:100px;flex-basis:100px}
-.tenant-brand .brand-mark svg{stroke:#fff;stroke-width:1.6}
 .tenant-nav a{transition:background .2s,color .2s}
 .tenant-nav a:focus-visible,.quick-action:focus-visible{outline:2px solid var(--terra);outline-offset:2px}
 .tenant-detail-section{margin-top:18px;scroll-margin-top:24px}
@@ -90,7 +87,7 @@
 /* Admin dashboard */
 .admin-layout{display:grid;grid-template-columns:245px minmax(0,1fr);min-height:100vh;background:#f8f6f0}
 .admin-sidebar{background:var(--forest);color:white;padding:22px 15px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
-.admin-brand{display:flex;align-items:center;gap:10px;padding:5px 7px 25px;color:white}.admin-brand .brand-mark{width:44px;height:44px;flex:0 0 44px}.admin-brand .brand-mark svg{stroke:white;stroke-width:1.7}.admin-brand strong{font:600 21px 'Playfair Display',serif;letter-spacing:1px;display:block}.admin-brand small{font-size:9px;color:#e3e7dc;display:block;margin-top:3px}
+.admin-brand{display:flex;align-items:center;gap:10px;padding:5px 7px 25px;color:white}.admin-brand .brand-mark{width:44px;height:44px;flex:0 0 44px}.admin-brand strong{font:600 21px 'Playfair Display',serif;letter-spacing:1px;display:block}.admin-brand small{font-size:9px;color:#e3e7dc;display:block;margin-top:3px}
 .admin-nav{display:grid;gap:5px;overflow:auto}.admin-nav a{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:9px;color:#f4f4ed;font-size:12px;font-weight:600;white-space:nowrap}.admin-nav a span{width:19px;text-align:center;font-size:16px}.admin-nav a:hover,.admin-nav a.active{background:var(--ivory);color:var(--forest)}
 .admin-side-bottom{margin-top:auto;border-top:1px solid #ffffff55;padding-top:15px}.admin-main{min-width:0;padding:0 26px 35px}
 .admin-topbar{height:76px;display:flex;align-items:center;justify-content:space-between;gap:12px}.admin-topbar h1{font:600 25px 'Playfair Display',serif;color:var(--forest);margin:0}.admin-topbar p{font-size:11px;color:var(--muted);margin:4px 0 0}.admin-profile{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:700}.admin-profile small{display:block;color:var(--muted);font-weight:400}.admin-avatar{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--sage);color:var(--forest)}
@@ -105,8 +102,8 @@
 @media(max-width:1000px){.admin-layout{grid-template-columns:205px 1fr}.admin-kpis{grid-template-columns:repeat(2,1fr)}.admin-panels{grid-template-columns:1fr}}
 @media(max-width:700px){.admin-layout{grid-template-columns:1fr}.admin-sidebar{height:auto;position:relative;padding:9px}.admin-brand{padding:2px 5px 9px}.admin-brand .brand-mark{width:34px;height:34px;flex-basis:34px}.admin-brand strong{font-size:17px}.admin-nav{display:flex;overflow-x:auto}.admin-nav a{padding:9px 11px}.admin-side-bottom{display:none}.admin-main{padding:0 12px 25px}.admin-topbar{height:68px}.admin-topbar h1{font-size:21px}.admin-kpis{gap:8px}.admin-kpi{padding:10px}.admin-kpi strong{font-size:20px}.donut-wrap{flex-wrap:wrap}.admin-section-title{align-items:flex-start;flex-direction:column}.admin-search{width:100%}}
 /* KOSAN'S functional portal refresh */
-.logo-mark{display:inline-flex!important;width:46px;height:46px;align-items:center;justify-content:center;border:0!important;background:transparent!important;padding:0!important}
-.logo-mark svg{width:100%;height:100%;fill:none;stroke:#68735d;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.logo-mark{display:inline-flex!important;width:48px;height:48px;flex:0 0 48px;align-items:center;justify-content:center;border:0!important;background:transparent!important;padding:0!important}
+.logo-mark img{width:100%;height:100%;display:block;object-fit:contain}
 .portal-layout{display:flex;min-height:100vh;background:#f7f7f2;color:#27332b}.portal-sidebar{width:248px;flex:0 0 248px;background:#243b30;color:#fff;display:flex;flex-direction:column;padding:24px 16px;position:sticky;top:0;height:100vh}.portal-brand{display:grid;grid-template-columns:48px 1fr;align-items:center;column-gap:10px;color:white;text-decoration:none;padding:0 8px 25px;border-bottom:1px solid #ffffff24}.portal-brand b{font-size:18px;letter-spacing:2px}.portal-brand small{grid-column:2;color:#c7d0c4;font-size:10px;letter-spacing:1px}.portal-sidebar nav{display:grid;gap:6px;margin-top:24px}.portal-sidebar nav a,.portal-exit{color:#e4e9e2;text-decoration:none;padding:12px 13px;border-radius:10px;font-size:13px;display:flex;gap:12px;align-items:center}.portal-sidebar nav a span{width:18px;text-align:center;font-size:17px}.portal-sidebar nav a:hover,.portal-sidebar nav a.active{background:#49634e;color:white}.portal-exit{margin-top:auto;border-top:1px solid #ffffff24;border-radius:0;padding-top:20px}.portal-main{min-width:0;flex:1;padding:30px clamp(18px,4vw,54px);max-width:1600px;margin:0 auto}.portal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}.portal-head small{font-size:10px;letter-spacing:1.7px;color:#7b8779}.portal-head h1{font-size:26px;margin:5px 0 0;color:#263a2e}.portal-user{display:flex;align-items:center;gap:10px;font-size:13px}.portal-hero{background:linear-gradient(120deg,#e9eee5,#f4eee4);padding:30px;border-radius:18px;margin-bottom:22px}.portal-hero>p:first-child{font-size:10px;letter-spacing:1.5px;color:#65735f}.portal-hero h2{font-size:27px;margin:8px 0;color:#294332}.portal-hero p{color:#68736a;font-size:13px}.portal-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}.portal-stats article,.portal-card{background:white;border:1px solid #e9ece5;border-radius:15px;padding:20px;box-shadow:0 5px 20px #273b3010}.portal-stats small{display:block;color:#778176;font-size:11px}.portal-stats b{display:block;font-size:24px;color:#2f4937;margin:8px 0}.portal-stats span{font-size:10px;color:#778176}.portal-card{margin:18px 0}.portal-card h2{font-size:18px;margin:0 0 18px;color:#2b4031}.portal-card h3{font-size:15px}.portal-actions,.portal-facilities{display:flex;flex-wrap:wrap;gap:10px}.portal-actions a,.portal-facilities span{background:#f1f4ee;border:1px solid #e1e8dd;color:#36513b;text-decoration:none;border-radius:10px;padding:13px 16px;font-size:12px}.portal-table-wrap{overflow:auto}.portal-table{width:100%;border-collapse:collapse;font-size:12px;min-width:600px}.portal-table th,.portal-table td{text-align:left;padding:12px;border-bottom:1px solid #edf0eb}.portal-table th{color:#687568;background:#f8faf7;font-weight:600}.portal-btn{border:0;background:#365640;color:#fff;border-radius:8px;padding:9px 13px;font-size:11px;cursor:pointer;margin:3px}.portal-btn:hover{background:#243b30}.portal-btn.danger{background:#a34e45}.portal-btn.secondary{background:#e9eee7;color:#344638}.portal-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}.portal-toolbar input,.portal-toolbar select{padding:10px;border:1px solid #dce3d9;border-radius:8px;background:white}.portal-form{display:grid;gap:13px;max-width:620px}.portal-form label{display:grid;gap:6px;font-size:12px;color:#536153}.portal-form input,.portal-form select,.portal-form textarea{width:100%;box-sizing:border-box;border:1px solid #dce3d9;border-radius:8px;padding:11px;font:inherit;background:white}.portal-form textarea{min-height:90px}.portal-form button{justify-self:start}.portal-room{display:flex;gap:20px;align-items:center}.portal-room img{width:220px;height:150px;object-fit:cover;border-radius:12px}.portal-ann{padding:14px 0;border-bottom:1px solid #edf0eb}.portal-ann small,.portal-muted{font-size:11px;color:#7b8779}.portal-list-item{font-size:12px;padding:10px;background:#f7f8f5;border-radius:8px}.portal-modal{position:fixed;inset:0;background:#14251dcc;display:grid;place-items:center;z-index:1000;padding:18px}.portal-modal-box{background:white;border-radius:16px;padding:24px;width:min(520px,100%);max-height:90vh;overflow:auto}.portal-modal-box h2{margin-top:0}.portal-modal-actions{display:flex;gap:8px}.status-pill{display:inline-block;padding:5px 9px;border-radius:20px;background:#f5edda;color:#876a2d;font-size:10px}.portal-layout.admin-layout-v2 .portal-sidebar{background:#203a2d}
 @media(max-width:900px){.portal-sidebar{width:205px;flex-basis:205px}.portal-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.portal-main{padding:22px 16px}}
 @media(max-width:620px){.portal-layout{display:block}.portal-sidebar{position:relative;width:auto;height:auto;padding:14px}.portal-brand{padding-bottom:12px}.portal-sidebar nav{display:flex;overflow:auto;margin-top:12px}.portal-sidebar nav a{white-space:nowrap;padding:9px}.portal-exit{display:flex;margin-top:0;border-top:0;padding:8px 13px}.portal-main{padding:18px 12px}.portal-head h1{font-size:21px}.portal-stats{gap:8px}.portal-stats article{padding:13px}.portal-stats b{font-size:19px}.portal-room{align-items:flex-start;flex-direction:column}.portal-room img{width:100%}}
@@ -644,6 +641,7 @@ input,select,textarea,button{max-width:100%;min-width:0}
 
 @media(max-width:900px){
  .site-header{height:70px;padding:0 5%;gap:8px}
+ .site-header .logo-mark{width:44px;height:44px;flex-basis:44px}
  .site-header .header-actions{display:none!important}
  .menu-toggle{display:grid;place-items:center;flex:0 0 44px;width:44px;min-height:44px;padding:0;line-height:1}
  .main-nav{display:none;position:absolute;top:70px;left:0;right:0;max-height:calc(100vh - 70px);overflow-y:auto;overscroll-behavior:contain;padding:12px 6%;box-shadow:var(--shadow);background:var(--paper);flex-direction:column;align-items:stretch;gap:0}
@@ -659,4 +657,27 @@ input,select,textarea,button{max-width:100%;min-width:0}
  .btn,.portal-btn,.portal-exit button{min-height:44px}
  .modal-close,.tenant-payment-close,.detail-close,.gallery-arrow{width:44px;height:44px;min-width:44px;min-height:44px}
  a.portal-btn.invoice-action{height:auto;min-height:44px}
+}
+
+.footer-brand{display:flex;align-items:center;gap:10px}
+.footer-brand img{display:block;width:34px;height:34px;flex:0 0 34px;object-fit:contain}
+.portal-brand{grid-template-columns:50px 1fr}
+.portal-brand .logo-mark{width:50px;height:50px;flex:0 0 50px}
+.site-header .brand{gap:3px}
+.site-header .brand-mark.logo-mark{width:56px;height:56px;flex:0 0 56px}
+.site-header .brand-mark img{filter:brightness(.58)}
+@media(max-width:900px){
+ .site-header .brand{gap:5px}
+ .site-header .brand-mark.logo-mark{width:50px;height:50px;flex:0 0 50px}
+}
+
+.auth-card[hidden]{display:none}
+.auth-forgot-link{justify-self:center;border:0;background:transparent;color:var(--forest);font-size:13px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:8px}
+.auth-forgot-link:hover{color:var(--terra)}
+.auth-feedback{min-height:18px;margin:0;color:var(--forest);font-size:12px;line-height:1.5}
+.auth-feedback:empty{min-height:0}
+.auth-card .auth-feedback:not(:empty){padding:10px 12px;border-radius:8px;background:var(--mist)}
+.portal-modal-box [data-temporary-password]{font-family:monospace;font-size:16px;letter-spacing:.04em}
+@media(max-width:700px){
+ .auth-card .auth-forgot-link{min-height:44px}
 }

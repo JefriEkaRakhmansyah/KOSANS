@@ -85,6 +85,10 @@ if ($role === 'admin') {
 
     login_error(401, "Username atau password admin salah.", $isJsonRequest);
 } else {
+    $passwordResetEnabled = kosans_password_reset_schema_enabled($pdo);
+    $passwordResetFields = $passwordResetEnabled
+        ? 'c.password_change_required, c.auth_version'
+        : '0 AS password_change_required, 0 AS auth_version';
     $sql = "SELECT 
                 c.id_customer, 
                 c.nama, 
@@ -93,6 +97,7 @@ if ($role === 'admin') {
                 c.username, 
                 c.password, 
                 c.status_akun, 
+                $passwordResetFields,
                 k.no_kamar 
             FROM customer c
             LEFT JOIN detail_sewa ds ON c.id_customer = ds.id_customer AND ds.status = 'Aktif'
@@ -107,7 +112,45 @@ if ($role === 'admin') {
     $stmt->execute([$identity, $identity, $identity, $identity]);
     $cust = $stmt->fetch();
 
-    if (!$cust || !password_verify($password, $cust['password'])) {
+    if (!$cust) {
+        login_error(401, "Email, username, atau password tidak sesuai.", $isJsonRequest);
+    }
+
+    $mustChangePassword = (int) $cust['password_change_required'] === 1;
+    $passwordResetRequestId = null;
+    if ($mustChangePassword && $passwordResetEnabled) {
+        try {
+            $temporaryPasswordQuery = $pdo->prepare(
+                "SELECT id_reset_request
+                 FROM password_reset_requests
+                 WHERE id_customer = ?
+                   AND status = 'approved'
+                   AND used_at IS NULL
+                   AND expires_at > CURRENT_TIMESTAMP
+                 ORDER BY decided_at DESC, id_reset_request DESC
+                 LIMIT 1"
+            );
+            $temporaryPasswordQuery->execute([$cust['id_customer']]);
+            $temporaryPasswordRequestId = $temporaryPasswordQuery->fetchColumn();
+            $temporaryPasswordValid = $temporaryPasswordRequestId !== false
+                && kosans_password_reset_consume_temporary_password(
+                    $pdo,
+                    (string) $cust['id_customer'],
+                    (int) $temporaryPasswordRequestId,
+                    $password
+                );
+        } catch (PDOException $error) {
+            error_log(sprintf(
+                'KOSANS temporary password login failed type=%s',
+                get_class($error)
+            ));
+            login_error(503, "Login sementara belum dapat diproses. Silakan coba kembali.", $isJsonRequest);
+        }
+        if (!$temporaryPasswordValid) {
+            login_error(401, "Email, username, atau password tidak sesuai.", $isJsonRequest);
+        }
+        $passwordResetRequestId = (int) $temporaryPasswordRequestId;
+    } elseif (!password_verify($password, $cust['password'])) {
         login_error(401, "Email, username, atau password tidak sesuai.", $isJsonRequest);
     }
 
@@ -115,17 +158,23 @@ if ($role === 'admin') {
         login_error(403, "Akun Anda berstatus nonaktif. Silakan hubungi admin.", $isJsonRequest);
     }
 
-    kosans_create_session('tenant', $cust['id_customer']);
+    kosans_create_session(
+        'tenant',
+        $cust['id_customer'],
+        $passwordResetEnabled ? (int) $cust['auth_version'] : null,
+        $passwordResetRequestId
+    );
     if (!$isJsonRequest) {
         header("Location: ../$redirect", true, 303);
         exit;
     }
 
-    unset($cust['password']);
+    unset($cust['password'], $cust['password_change_required'], $cust['auth_version']);
     echo json_encode([
         "success"  => true,
         "role"     => "penghuni",
         "redirect" => $redirect,
+        "must_change_password" => $mustChangePassword,
         "user"     => $cust
     ]);
     exit;

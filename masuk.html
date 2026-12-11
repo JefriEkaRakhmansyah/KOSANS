@@ -1,6 +1,6 @@
-<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="description" content="KOSAN'S - hunian nyaman di Surabaya"><title>Masuk | KOSAN'S</title><link rel="stylesheet" href="style.css"></head><body>
+<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="description" content="KOSAN'S - hunian nyaman di Surabaya"><title>Masuk | KOSAN'S</title><link rel="stylesheet" href="style.css?v=28"><link rel="icon" type="image/png" href="assets/images/kosans-logo-mark.png?v=1"></head><body>
 <header class="site-header">
- <a class="brand" href="index.html"><span class="brand-mark logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29"/><circle cx="32" cy="32" r="25.5"/><path d="M13 31.5 32 15l19 16.5M20 29v20h24V29M27 49V36h10v13"/></svg></span><span><strong>KOSAN'S</strong><small>HUNIAN NYAMAN, HIDUP LEBIH MUDAH</small></span></a>
+ <a class="brand" href="index.html"><span class="brand-mark logo-mark" aria-hidden="true"><img src="assets/images/kosans-logo-mark-sidebar.png?v=1" alt="" width="56" height="56"></span><span><strong>KOSAN'S</strong><small>HUNIAN NYAMAN, HIDUP LEBIH MUDAH</small></span></a>
  <button class="menu-toggle" id="menuToggle" aria-label="Buka navigasi">☰</button>
  <nav class="main-nav" id="mainNav">
   <a class="" href="index.html">Beranda</a><a class="" href="katalog.html">Katalog Kamar</a><a class="" href="fasilitas.html">Fasilitas</a><a class="" href="tentang.html">Tentang Kami</a><a class="" href="kontak.html">Kontak</a>
@@ -15,14 +15,27 @@
 <div class="field"><label for="loginRole">Masuk sebagai</label><select id="loginRole" name="role"><option value="penghuni">Penghuni</option><option value="admin">Admin</option></select></div>
 <div class="field"><label id="identityLabel" for="identityInput">Email / Username Penghuni</label><input id="identityInput" name="identity" type="text" required autocomplete="username" placeholder="Masukkan email, username, atau nomor WhatsApp"></div>
 <div class="field"><label for="loginPassword">Password</label><input id="loginPassword" name="password" type="password" required autocomplete="current-password" placeholder="Masukkan password"></div>
+<button class="auth-forgot-link" id="forgotPasswordToggle" type="button">Lupa Password?</button>
 <button class="btn btn-primary" type="submit">Masuk</button>
 <div class="auth-foot" id="loginHelp">Penghuni dapat masuk menggunakan email, username, nomor WhatsApp, atau nomor kamar yang terdaftar.</div>
+</form>
+<form class="auth-card form-grid" id="resetRequestForm" hidden>
+<p class="eyebrow">BANTUAN AKUN</p>
+<h2>Ajukan Reset Password</h2>
+<p>Masukkan email, username, atau nomor WhatsApp yang digunakan untuk login. Permintaan akan diteruskan ke admin.</p>
+<div class="field"><label for="resetIdentity">Identitas akun</label><input id="resetIdentity" name="identity" type="text" maxlength="255" autocomplete="username" required placeholder="Email, username, atau nomor WhatsApp"></div>
+<p class="auth-feedback" id="resetFeedback" role="status" aria-live="polite"></p>
+<button class="btn btn-primary" id="resetSubmit" type="submit">Kirim Permintaan</button>
+<button class="auth-forgot-link" id="resetCancel" type="button">Kembali ke login</button>
 </form></div>
-<footer><div class="container"><div class="footer-inner"><div><div class="footer-brand">KOSAN'S</div><p>Hunian nyaman dengan fasilitas yang mendukung<br>aktivitas dan keseharianmu.</p></div><div><b>Jelajahi</b><p><a href="katalog.html">Katalog Kamar</a><br><a href="fasilitas.html">Fasilitas</a><br><a href="tentang.html">Tentang Kami</a></p></div><div><b>Hubungi Kami</b><p>Surabaya, Jawa Timur<br>WhatsApp: <a data-wa-admin href="#">Chat Admin</a><br>Email: hello@kosans.id</p></div></div><div class="footer-bottom"><span>© 2026 KOSAN'S. All rights reserved.</span><span>Designed for comfortable living.</span></div></div></footer><div class="toast" id="toast" role="status"></div><script src="contact-config.js"></script><script src="script.js"></script><script>
+<footer><div class="container"><div class="footer-inner"><div><div class="footer-brand"><img src="assets/images/kosans-logo-mark.png?v=1" alt="" width="34" height="34">KOSAN'S</div><p>Hunian nyaman dengan fasilitas yang mendukung<br>aktivitas dan keseharianmu.</p></div><div><b>Jelajahi</b><p><a href="katalog.html">Katalog Kamar</a><br><a href="fasilitas.html">Fasilitas</a><br><a href="tentang.html">Tentang Kami</a></p></div><div><b>Hubungi Kami</b><p>Surabaya, Jawa Timur<br>WhatsApp: <a data-wa-admin href="#">Chat Admin</a><br>Email: kosanssurabaya@gmail.com</p></div></div><div class="footer-bottom"><span>© 2026 KOSAN'S. All rights reserved.</span><span>Designed for comfortable living.</span></div></div></footer><div class="toast" id="toast" role="status"></div><script src="contact-config.js"></script><script src="script.js"></script><script>
 const loginRole = document.getElementById("loginRole");
 const identityInput = document.getElementById("identityInput");
 const identityLabel = document.getElementById("identityLabel");
 const loginHelp = document.getElementById("loginHelp");
+const loginForm = document.getElementById("loginForm");
+const resetRequestForm = document.getElementById("resetRequestForm");
+const forgotPasswordToggle = document.getElementById("forgotPasswordToggle");
 
 if (new URLSearchParams(location.search).get("logout") === "1") {
   ["kos_admin_session", "kos_profile", "kos_tenant_session"].forEach((key) =>
@@ -34,6 +47,8 @@ function updateLoginFields() {
   const isAdmin = loginRole.value === "admin";
   identityInput.value = "";
   identityInput.type = "text";
+  forgotPasswordToggle.hidden = isAdmin;
+  if (isAdmin) resetRequestForm.hidden = true;
   identityLabel.textContent = isAdmin ? "Username Admin" : "Email / Username Penghuni";
   identityInput.placeholder = isAdmin
     ? "Masukkan username admin (contoh: admin)"
@@ -47,7 +62,53 @@ if (new URLSearchParams(location.search).get("role") === "admin") loginRole.valu
 loginRole.addEventListener("change", updateLoginFields);
 updateLoginFields();
 
-document.getElementById("loginForm").addEventListener("submit", async function(e) {
+forgotPasswordToggle.addEventListener("click", () => {
+  loginForm.hidden = true;
+  resetRequestForm.hidden = false;
+  document.getElementById("resetIdentity").focus();
+});
+
+document.getElementById("resetCancel").addEventListener("click", () => {
+  resetRequestForm.hidden = true;
+  loginForm.hidden = false;
+  document.getElementById("resetFeedback").textContent = "";
+});
+
+resetRequestForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const identity = document.getElementById("resetIdentity").value.trim();
+  const feedback = document.getElementById("resetFeedback");
+  const submitButton = document.getElementById("resetSubmit");
+  feedback.textContent = "";
+  if (!identity || identity.length > 255) {
+    feedback.textContent = "Masukkan identitas akun yang valid.";
+    return;
+  }
+
+  submitButton.disabled = true;
+  try {
+    const response = await fetch("api/password_reset_request.php", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identity })
+    });
+    const data = await response.json();
+    if (!response.ok || data.success !== true) {
+      feedback.textContent = data.message || "Permintaan belum dapat diproses. Silakan coba kembali.";
+      return;
+    }
+
+    feedback.textContent = data.message;
+    document.getElementById("resetIdentity").value = "";
+  } catch {
+    feedback.textContent = "Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.";
+  } finally {
+    submitButton.disabled = false;
+  }
+});
+
+loginForm.addEventListener("submit", async function(e) {
   e.preventDefault();
   const identity = identityInput.value.trim();
   const password = document.getElementById("loginPassword").value;
@@ -56,6 +117,7 @@ document.getElementById("loginForm").addEventListener("submit", async function(e
   try {
     const res = await fetch("api/login.php", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ role, identity, password })
     });

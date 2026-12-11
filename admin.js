@@ -49,6 +49,8 @@ let repairs = [];
 const pendingRepairActions = new Set();
 let ann = [];
 let contactMessages = [];
+let passwordResetEnabled = false;
+let passwordResetRequests = [];
 const pendingContactMessageActions = new Set();
 let selectedGrade = "A";
 let selectedResidentStatus = "Aktif";
@@ -141,7 +143,10 @@ let adminSectionObserver = null;
 
 async function loadAdminData() {
   try {
-    const res = await fetch("api/admin.php?action=init");
+    const res = await fetch("api/admin.php?action=init", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
     let data;
     try {
       data = await res.json();
@@ -153,7 +158,7 @@ async function loadAdminData() {
       throw new Error("Sesi admin tidak valid atau telah berakhir. Silakan masuk kembali.");
     }
     if (res.status === 403) {
-      throw new Error("Akses ditolak. Endpoint ini hanya untuk admin.");
+      throw new Error(data?.message || "Akses ditolak. Endpoint ini hanya untuk admin.");
     }
     if (!res.ok) {
       throw new Error(data?.message || "Data dashboard gagal dimuat.");
@@ -170,6 +175,7 @@ async function loadAdminData() {
         "repairs",
         "announcements",
         "contact_messages",
+        "password_reset_requests",
       ].every((key) => Array.isArray(data[key]))
     ) {
       throw new Error("Respons data dashboard tidak lengkap atau tidak valid.");
@@ -183,6 +189,8 @@ async function loadAdminData() {
     repairs = data.repairs;
     ann = data.announcements;
     contactMessages = data.contact_messages;
+    passwordResetEnabled = data.password_reset_enabled === true;
+    passwordResetRequests = data.password_reset_requests;
     renderAdminDashboard();
   } catch (err) {
     console.error("Gagal mengambil data admin:", err);
@@ -212,6 +220,30 @@ function renderAdminDashboard() {
     <div class="portal-card"><h3>Komposisi dan Harga Kamar</h3><div class="portal-facilities"><span>Kelas A · 20 kamar · Rp1.200.000</span><span>Kelas B · 15 kamar · Rp1.000.000</span><span>Kelas C · 15 kamar · Rp800.000</span></div></div>`;
 
   const sections = [];
+  const resetRequestRows = (requests, canProcess) => requests.map((request) => {
+    const identity = [request.email, request.username, request.phone]
+      .filter(Boolean)
+      .map(escapeHtml)
+      .join("<br>") || "-";
+    const actions = canProcess
+      ? `${btn("Setujui & Buat Password Sementara", "approvePasswordReset:" + request.id)} ${btn("Tolak", "rejectPasswordReset:" + request.id, "danger")}`
+      : "-";
+    const processedBy = request.processed_by_admin_name
+      ? `${escapeHtml(request.processed_by_admin_name)}${request.processed_by_admin ? ` · ${escapeHtml(request.processed_by_admin)}` : ""}`
+      : "-";
+    const tempState = request.used_at
+      ? "Sudah digunakan"
+      : request.expires_at
+        ? `Berlaku hingga ${escapeHtml(request.expires_at)}`
+        : "-";
+    return `<tr><td>${escapeHtml(request.id)}</td><td>${escapeHtml(request.resident_name)}<br><small>${escapeHtml(request.id_customer)}</small></td><td>${identity}</td><td>${escapeHtml(request.requested_at)}</td><td><span class="status-pill">${escapeHtml(request.status)}</span><br><small>${tempState}</small></td><td>${processedBy}</td><td>${escapeHtml(request.decided_at || "-")}</td><td>${actions}</td></tr>`;
+  }).join("");
+  const pendingResetRequests = passwordResetRequests.filter((request) => request.status === "pending");
+  const processedResetRequests = passwordResetRequests.filter((request) => request.status !== "pending");
+  const passwordResetMarkup = passwordResetEnabled
+    ? `<h3>Permintaan Reset Password · Menunggu</h3>${table(["ID", "Penghuni", "Email / Username / Telepon", "Diajukan", "Status", "Diproses oleh", "Keputusan", "Aksi"], resetRequestRows(pendingResetRequests, true))}<h3>Riwayat Reset Password</h3>${table(["ID", "Penghuni", "Email / Username / Telepon", "Diajukan", "Status / Password Sementara", "Diproses oleh", "Keputusan", "Aksi"], resetRequestRows(processedResetRequests, false))}`
+    : '<p class="portal-muted" role="status">Pengelolaan permintaan reset akan aktif setelah migrasi password-reset diterapkan.</p>';
+
   sections.push(block("dashboard", "Dashboard Utama", dashboard));
 
   sections.push(
@@ -458,7 +490,7 @@ function renderAdminDashboard() {
     block(
       "akun",
       "Akun & Password Penghuni",
-      `<p class="portal-muted">Username awal menggunakan nomor WhatsApp penghuni. Password awal otomatis menggunakan nomor kamar; admin dapat mengatur ulang password di sini.</p><form id="accountForm" class="portal-form"><label>Pilih penghuni<select name="resident" required>${residents.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)} · Kamar ${escapeHtml(r.room)}</option>`).join("")}</select></label><label>Password baru<input type="password" name="password" minlength="6" maxlength="72" required placeholder="Minimal 6 karakter"></label><label>Konfirmasi password<input type="password" name="confirm" minlength="6" maxlength="72" required placeholder="Ulangi password"></label><button class="portal-btn">Perbarui Password Akun</button></form><h3>Daftar Akun Penghuni</h3>${table(["Nama", "Username Login", "Kamar", "Aksi"], residents.map((r) => `<tr><td>${escapeHtml(r.name)}</td><td><b>${escapeHtml(r.username || r.phone || r.name)}</b></td><td>${escapeHtml(r.room)}</td><td>${btn("Reset Password", "resetAccount:" + r.id)}</td></tr>`).join(""))}`,
+      `<p class="portal-muted">Username awal menggunakan nomor WhatsApp penghuni. Password awal otomatis menggunakan nomor kamar; reset manual tetap tersedia untuk admin.</p>${passwordResetMarkup}<form id="accountForm" class="portal-form"><label>Pilih penghuni<select name="resident" required>${residents.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)} · Kamar ${escapeHtml(r.room)}</option>`).join("")}</select></label><label>Password baru<input type="password" name="password" minlength="6" maxlength="72" required placeholder="Minimal 6 karakter"></label><label>Konfirmasi password<input type="password" name="confirm" minlength="6" maxlength="72" required placeholder="Ulangi password"></label><button class="portal-btn">Perbarui Password Akun</button></form><h3>Daftar Akun Penghuni</h3>${table(["Nama", "Username Login", "Kamar", "Aksi"], residents.map((r) => `<tr><td>${escapeHtml(r.name)}</td><td><b>${escapeHtml(r.username || r.phone || r.name)}</b></td><td>${escapeHtml(r.room)}</td><td>${btn("Reset Password", "resetAccount:" + r.id)}</td></tr>`).join(""))}`,
     ),
   );
 
@@ -629,7 +661,13 @@ async function readAdminResponse(response) {
     throw new Error("Sesi admin berakhir. Silakan masuk kembali.");
   }
   if (response.status === 403) {
-    throw new Error("Akses ditolak. Endpoint ini hanya untuk admin.");
+    const error = new Error(
+      data && typeof data.message === "string"
+        ? data.message
+        : "Akses ditolak. Endpoint ini hanya untuk admin.",
+    );
+    error.status = response.status;
+    throw error;
   }
   if (!response.ok || !data || data.success !== true) {
     const error = new Error(
@@ -648,7 +686,11 @@ async function readAdminResponse(response) {
 async function sendAdminRequest(url, options) {
   let response;
   try {
-    response = await fetch(url, options);
+    response = await fetch(url, {
+      ...options,
+      credentials: "same-origin",
+      cache: "no-store",
+    });
   } catch {
     throw new Error("Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.");
   }
@@ -688,6 +730,38 @@ function modal(title, fields, callback) {
     }
   };
   return wrap;
+}
+
+function showTemporaryPasswordOnce(password, expiresInHours) {
+  let temporaryPassword = String(password || "");
+  const wrap = document.createElement("div");
+  wrap.className = "portal-modal";
+  wrap.innerHTML = `<div class="portal-modal-box" role="dialog" aria-modal="true" aria-labelledby="temporaryPasswordTitle"><h2 id="temporaryPasswordTitle">Password Sementara Diterbitkan</h2><p>Salin dan sampaikan password ini kepada penghuni melalui kanal pribadi. Password hanya dapat digunakan sekali dan berlaku ${escapeHtml(expiresInHours)} jam. Nilai ini tidak akan ditampilkan kembali setelah dialog ditutup.</p><label>Password sementara<input data-temporary-password type="text" readonly autocomplete="off"></label><div class="portal-modal-actions"><button type="button" class="portal-btn" data-copy-password>Salin Password</button><button type="button" class="portal-btn secondary" data-close-password>Tutup</button></div></div>`;
+  document.body.append(wrap);
+
+  const input = wrap.querySelector("[data-temporary-password]");
+  input.value = temporaryPassword;
+  const close = () => {
+    temporaryPassword = "";
+    input.value = "";
+    wrap.remove();
+  };
+  wrap.querySelector("[data-close-password]").addEventListener("click", close);
+  wrap.querySelector("[data-copy-password]").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(temporaryPassword);
+      toast("Password sementara disalin. Tutup dialog setelah disampaikan.");
+    } catch {
+      input.focus();
+      input.select();
+      toast("Clipboard tidak tersedia. Salin password yang dipilih secara manual.");
+    }
+  });
+  wrap.addEventListener("click", (event) => {
+    if (event.target === wrap) close();
+  });
+  input.focus();
+  input.select();
 }
 
 const pendingInstallmentKeys = new Map();
@@ -775,6 +849,43 @@ document.addEventListener("click", async (e) => {
         return true;
       },
     );
+  }
+
+  if (act === "approvePasswordReset") {
+    const request = passwordResetRequests.find((item) => String(item.id) === param);
+    if (!request || request.status !== "pending") {
+      toast("Permintaan reset tidak tersedia atau sudah diproses.");
+      return;
+    }
+    if (!confirm(`Setujui permintaan reset password untuk ${request.resident_name}? Password sementara hanya akan ditampilkan satu kali.`)) {
+      return;
+    }
+
+    const out = await postJSON("api/admin.php?action=approve_password_reset", {
+      requestId: param,
+    });
+    if (typeof out.temporaryPassword !== "string" || out.temporaryPassword.length === 0) {
+      throw new Error("Password sementara tidak diterima. Periksa riwayat permintaan sebelum mencoba lagi.");
+    }
+    showTemporaryPasswordOnce(out.temporaryPassword, out.expiresInHours);
+    await loadAdminData();
+  }
+
+  if (act === "rejectPasswordReset") {
+    const request = passwordResetRequests.find((item) => String(item.id) === param);
+    if (!request || request.status !== "pending") {
+      toast("Permintaan reset tidak tersedia atau sudah diproses.");
+      return;
+    }
+    if (!confirm(`Tolak permintaan reset password dari ${request.resident_name}?`)) {
+      return;
+    }
+
+    const out = await postJSON("api/admin.php?action=reject_password_reset", {
+      requestId: param,
+    });
+    toast(out.message || "Permintaan reset password ditolak.");
+    await loadAdminData();
   }
 
   if (act === "editResident") {

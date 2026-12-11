@@ -7,6 +7,7 @@ const nav = [
   ["reservasi", "▦", "Reservasi"],
   ["fasilitas", "⚒", "Fasilitas"],
   ["pengumuman", "♧", "Pengumuman"],
+  ["akun", "🔐", "Akun & Password"],
 ];
 
 let profile = null;
@@ -44,7 +45,7 @@ function handlePortalAuthFailure(status) {
 async function requestPortal(url, options) {
   let response;
   try {
-    response = await fetch(url, options);
+    response = await fetch(url, { credentials: "same-origin", ...options });
   } catch {
     throw new Error("Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.");
   }
@@ -57,6 +58,11 @@ async function requestPortal(url, options) {
   }
 
   if (response.status === 401 || response.status === 403) {
+    if (response.status === 403 && data?.code === "PASSWORD_CHANGE_REQUIRED") {
+      const error = new Error(data.message || "Ganti password terlebih dahulu.");
+      error.code = data.code;
+      throw error;
+    }
     handlePortalAuthFailure(response.status);
     throw new Error("Sesi portal tidak valid.");
   }
@@ -95,6 +101,12 @@ const block = (id, title, body) =>
 
 async function loadPortalData() {
   try {
+    const passwordState = await requestPortal("api/portal.php?action=password_state");
+    if (passwordState.must_change_password === true) {
+      renderPasswordChangeRequired();
+      return;
+    }
+
     const data = await requestPortal("api/portal.php?action=init");
     if (
       !data.profile ||
@@ -125,11 +137,73 @@ async function loadPortalData() {
     ann = data.announcements;
     renderPortal();
   } catch (err) {
+    if (err?.code === "PASSWORD_CHANGE_REQUIRED") {
+      renderPasswordChangeRequired();
+      return;
+    }
     if (!authRedirectStarted) {
       console.error("Gagal memuat data portal:", err);
       toast(err instanceof Error ? err.message : "Gagal memuat data portal.");
     }
   }
+}
+
+function renderPasswordChangeRequired() {
+  $("#pageTitle").textContent = "Ganti Password";
+  $("#tenantName").textContent = "Penghuni";
+  $("#portalNav").innerHTML =
+    '<a class="active" href="#tenant-account" aria-current="page"><span>🔐</span>Akun & Password</a>';
+  $("#portalContent").innerHTML = `
+    <section class="portal-section" id="tenant-account">
+      <div class="portal-section-heading"><div><small>KOSAN'S · KEAMANAN AKUN</small><h2>Ganti Password Wajib</h2></div><span class="section-heading-mark" aria-hidden="true">🔐</span></div>
+      <div class="portal-section-body">
+        <section class="portal-card"><p>Password sementara sudah digunakan untuk masuk. Buat password baru untuk melanjutkan ke portal.</p>
+          <form id="requiredPasswordChangeForm" class="portal-form">
+            <label>Password saat ini<input name="currentPassword" type="password" autocomplete="current-password" required></label>
+            <label>Password baru<input name="newPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+            <label>Konfirmasi password baru<input name="confirmPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+            <p class="account-policy-note">Password baru harus berbeda dari password saat ini dan berisi minimal 8 karakter.</p>
+            <button class="portal-btn">Simpan Password Baru</button>
+          </form>
+        </section>
+      </div>
+    </section>`;
+  bindPasswordChangeForm($("#requiredPasswordChangeForm"));
+}
+
+function bindPasswordChangeForm(form) {
+  if (!form) return;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    if (values.newPassword !== values.confirmPassword) {
+      toast("Konfirmasi password baru tidak sama.");
+      return;
+    }
+    if (values.newPassword === values.currentPassword) {
+      toast("Password baru harus berbeda dari password saat ini.");
+      return;
+    }
+
+    const submitButton = form.querySelector('button[type="submit"], button:not([type])');
+    if (submitButton) submitButton.disabled = true;
+    try {
+      const result = await postPortalAction("change_password", values);
+      toast(result.message || "Password berhasil diperbarui.");
+      if (result.relogin_required) {
+        location.replace("masuk.html?logout=1");
+        return;
+      }
+      form.reset();
+      await loadPortalData();
+    } catch (error) {
+      if (!authRedirectStarted) {
+        toast(error instanceof Error ? error.message : "Password gagal diperbarui.");
+      }
+    } finally {
+      if (submitButton?.isConnected) submitButton.disabled = false;
+    }
+  });
 }
 
 function renderPortal() {
@@ -302,6 +376,24 @@ function renderPortal() {
             `<article class="portal-ann"><small>${escapeHtml(a.date)}</small><h3>${escapeHtml(a.title)}</h3><p>${escapeHtml(a.body || "")}</p></article>`,
         )
         .join("") || "<p>Belum ada pengumuman.</p>",
+    ),
+  );
+
+  sections.push(
+    block(
+      "akun",
+      "Akun & Password",
+      panel(
+        "Ganti Password",
+        `<p class="portal-muted">Gunakan password saat ini untuk mengganti password akun Anda. Password baru minimal 8 karakter.</p>
+          <form id="tenantPasswordChangeForm" class="portal-form">
+            <label>Password saat ini<input name="currentPassword" type="password" autocomplete="current-password" required></label>
+            <label>Password baru<input name="newPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+            <label>Konfirmasi password baru<input name="confirmPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+            <p class="account-policy-note">Password baru harus berbeda dari password saat ini.</p>
+            <button class="portal-btn">Ubah Password</button>
+          </form>`,
+      ),
     ),
   );
 
@@ -612,6 +704,8 @@ window.pay = async (i) => {
 };
 
 function bindPortalEvents() {
+  bindPasswordChangeForm($("#tenantPasswordChangeForm"));
+
   $("#reservationForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.currentTarget;

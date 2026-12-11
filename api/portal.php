@@ -7,7 +7,8 @@ $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
 $idCust = $_SESSION['user_id'] ?? '';
 
-kosans_require_role('tenant');
+$allowPasswordChange = in_array($action, ['password_state', 'change_password'], true);
+kosans_require_role('tenant', $allowPasswordChange);
 
 if ($method !== 'GET' && $method !== 'POST') {
     http_response_code(405);
@@ -25,6 +26,209 @@ if ($accountQuery->fetchColumn() !== 'Aktif') {
 
 if ($method === 'POST') {
     kosans_require_same_origin();
+}
+
+if ($method === 'GET' && $action === 'password_state') {
+    $mustChangePassword = false;
+    if (kosans_password_reset_schema_enabled($pdo)) {
+        $state = $pdo->prepare(
+            "SELECT password_change_required
+             FROM customer
+             WHERE id_customer = ?
+             LIMIT 1"
+        );
+        $state->execute([$idCust]);
+        $mustChangePassword = (int) $state->fetchColumn() === 1;
+    }
+
+    echo json_encode([
+        "success" => true,
+        "must_change_password" => $mustChangePassword
+    ]);
+    exit;
+}
+
+if ($method === 'POST' && $action === 'change_password') {
+    if (!kosans_password_reset_schema_enabled($pdo)) {
+        http_response_code(503);
+        echo json_encode([
+            "success" => false,
+            "message" => "Fitur ganti password belum diaktifkan."
+        ]);
+        exit;
+    }
+
+    $data = json_decode(file_get_contents('php://input'), true);
+    if (!is_array($data)) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Format permintaan tidak valid."]);
+        exit;
+    }
+
+    $currentPassword = $data['currentPassword'] ?? null;
+    $newPassword = $data['newPassword'] ?? null;
+    $confirmPassword = $data['confirmPassword'] ?? null;
+    if (
+        !is_string($currentPassword) ||
+        !is_string($newPassword) ||
+        !is_string($confirmPassword) ||
+        $currentPassword === '' ||
+        $newPassword === '' ||
+        strlen($currentPassword) > 255 ||
+        strlen($newPassword) < 8 ||
+        strlen($newPassword) > 72 ||
+        strlen($confirmPassword) > 72
+    ) {
+        http_response_code(400);
+        echo json_encode([
+            "success" => false,
+            "message" => "Password saat ini wajib diisi; password baru harus berisi 8-72 byte."
+        ]);
+        exit;
+    }
+    if ($newPassword !== $confirmPassword) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Konfirmasi password baru tidak sama."]);
+        exit;
+    }
+    if ($newPassword === $currentPassword) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Password baru harus berbeda dari password saat ini."]);
+        exit;
+    }
+
+    $resetRequestId = null;
+    try {
+        $pdo->beginTransaction();
+        $account = $pdo->prepare(
+            "SELECT password, password_change_required, auth_version, status_akun
+             FROM customer
+             WHERE id_customer = ?
+             FOR UPDATE"
+        );
+        $account->execute([$idCust]);
+        $tenant = $account->fetch(PDO::FETCH_ASSOC);
+        if (!$tenant || $tenant['status_akun'] !== 'Aktif') {
+            $pdo->rollBack();
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Akun tidak aktif atau tidak ditemukan."]);
+            exit;
+        }
+
+        $mustChangePassword = (int) $tenant['password_change_required'] === 1;
+        if ($mustChangePassword) {
+            $sessionRequestId = $_SESSION['password_reset_request_id'] ?? null;
+            if (!is_int($sessionRequestId) || $sessionRequestId < 1) {
+                $pdo->rollBack();
+                http_response_code(403);
+                echo json_encode([
+                    "success" => false,
+                    "code" => "PASSWORD_CHANGE_REQUIRED",
+                    "message" => "Masuk dengan password sementara untuk melanjutkan."
+                ]);
+                exit;
+            }
+
+            kosans_password_reset_expire_for_customer($pdo, $idCust);
+            $temporaryPassword = $pdo->prepare(
+                "SELECT temporary_password_hash
+                 FROM password_reset_requests
+                 WHERE id_reset_request = ?
+                   AND id_customer = ?
+                   AND status = 'approved'
+                   AND used_at IS NOT NULL
+                   AND expires_at > CURRENT_TIMESTAMP
+                 FOR UPDATE"
+            );
+            $temporaryPassword->execute([$sessionRequestId, $idCust]);
+            $currentPasswordHash = $temporaryPassword->fetchColumn();
+            if (!is_string($currentPasswordHash)) {
+                $pdo->rollBack();
+                http_response_code(403);
+                echo json_encode([
+                    "success" => false,
+                    "code" => "PASSWORD_RESET_SESSION_EXPIRED",
+                    "message" => "Password sementara sudah kedaluwarsa. Ajukan reset password kembali."
+                ]);
+                exit;
+            }
+            $currentPasswordIsValid = password_verify($currentPassword, $currentPasswordHash);
+            $resetRequestId = $sessionRequestId;
+        } else {
+            $currentPasswordIsValid = is_string($tenant['password'])
+                && password_verify($currentPassword, $tenant['password']);
+        }
+
+        if (!$currentPasswordIsValid) {
+            $pdo->rollBack();
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Password saat ini tidak sesuai."]);
+            exit;
+        }
+
+        $passwordHash = password_hash($newPassword, PASSWORD_DEFAULT);
+        if (!is_string($passwordHash)) {
+            throw new RuntimeException('Password hashing failed.');
+        }
+
+        $updatePassword = $pdo->prepare(
+            "UPDATE customer
+             SET password = ?,
+                 password_change_required = 0,
+                 auth_version = auth_version + 1
+             WHERE id_customer = ? AND status_akun = 'Aktif'"
+        );
+        $updatePassword->execute([$passwordHash, $idCust]);
+        if ($updatePassword->rowCount() !== 1) {
+            throw new RuntimeException('Active customer account changed during password update.');
+        }
+
+        if ($resetRequestId !== null) {
+            $clearTemporaryHash = $pdo->prepare(
+                "UPDATE password_reset_requests
+                 SET temporary_password_hash = NULL
+                 WHERE id_reset_request = ?
+                   AND id_customer = ?
+                   AND used_at IS NOT NULL"
+            );
+            $clearTemporaryHash->execute([$resetRequestId, $idCust]);
+        }
+
+        kosans_password_reset_record_password_changed($pdo, $idCust, $resetRequestId);
+        $versionQuery = $pdo->prepare("SELECT auth_version FROM customer WHERE id_customer = ?");
+        $versionQuery->execute([$idCust]);
+        $newAuthVersion = (int) $versionQuery->fetchColumn();
+        $pdo->commit();
+
+        $_SESSION['auth_version'] = $newAuthVersion;
+        unset($_SESSION['password_reset_request_id']);
+        $sessionRefreshed = session_regenerate_id(true);
+        if (!$sessionRefreshed) {
+            kosans_expire_session();
+        }
+        echo json_encode([
+            "success" => true,
+            "message" => "Password berhasil diperbarui.",
+            "relogin_required" => !$sessionRefreshed
+        ]);
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $reference = bin2hex(random_bytes(8));
+        error_log(sprintf(
+            'KOSANS portal change_password failed ref=%s type=%s',
+            $reference,
+            get_class($exception)
+        ));
+        http_response_code(500);
+        echo json_encode([
+            "success" => false,
+            "message" => "Password belum dapat diperbarui. Silakan coba kembali.",
+            "reference" => $reference
+        ]);
+    }
+    exit;
 }
 
 // 1. AMBIL SEMUA DATA PORTAL BERDASARKAN ID_CUSTOMER
