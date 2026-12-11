@@ -115,3 +115,9 @@ REVISI 20 - PENGAJUAN CICILAN TAGIHAN:
 - Penghuni mengajukan rincian nominal/tanggal; admin menyetujui, menolak, atau membuat revisi yang harus disetujui ulang penghuni. Jadwal dan Surat Tagihan Cicilan terpisah diterbitkan setelah persetujuan kedua pihak.
 - Setiap cicilan memakai record pembayaran tersendiri. Invoice pembayaran dan snapshot tetap dibuat hanya setelah admin mengonfirmasi pembayaran; tagihan induk menjadi Lunas hanya setelah seluruh cicilan diverifikasi.
 - Surat Tagihan Cicilan dan invoice disimpan di penyimpanan privat dan dilayani lewat endpoint terotorisasi masing-masing. QRIS, WhatsApp, serta alur pembayaran normal tidak diubah.
+
+deskripsi perubahan andra : 
+1. hapus scroll bar di navigasi
+2. menambahkan dan menampilkan data yang dapat dilihat per bulan
+3. menyesuaikan bagian daftar di masuk.html, ketika tombol daftar di tekan akan muncul pop up "anda perlu memesan kamar untuk memperoleh akun. silahkan hubungi admin"
+
